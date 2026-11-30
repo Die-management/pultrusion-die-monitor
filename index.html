@@ -1896,10 +1896,15 @@ function computeLinePeriodOee(line, dateOrMonthFilter, isMonthly){
   prodLogs.forEach(p => ensureDay(p.date || ''));
 
   const activeDays = Object.keys(dayDowntimeMap).filter(matchesPeriod);
+  // Production entry 'length' is TOTAL/GROSS production before rejection.
+  // Rejection is entered separately, so deduct it to obtain good production.
+  // Keep totalOutput (goodM + rejM) equal to the entered production length.
   let goodM = 0, rejM = 0;
   prodLogs.forEach(p => {
-    goodM += Math.max(0, Number(p.length || 0));
-    rejM += Math.max(0, Number(p.rejection || 0));
+    const totalProductionM = Math.max(0, Number(p.length || 0));
+    const rejectedM = Math.min(totalProductionM, Math.max(0, Number(p.rejection || 0)));
+    goodM += Math.max(0, totalProductionM - rejectedM);
+    rejM += rejectedM;
   });
 
   const idealSpeedRaw = db.lineStates[line]?.idealSpeed;
