@@ -295,6 +295,7 @@ button,input,select,textarea{max-width:100%;min-width:0}
 <button class="tab" data-tab="production" onclick="showTab('production')">Daily production</button>
 <button class="tab" data-tab="machinerun" onclick="showTab('machinerun')">Machine Run &amp; Downtime</button>
 <button class="tab" data-tab="dies" onclick="showTab('dies')">Die master</button>
+<button class="tab" data-tab="availabledie" onclick="showTab('availabledie')">Available die</button>
 <button class="tab" data-tab="maintenance" onclick="showTab('maintenance')">Maintenance / rechroming</button>
 <button class="tab" data-tab="settings" onclick="handleTabClick('settings')">Settings</button>
 </nav>
@@ -452,6 +453,17 @@ button,input,select,textarea{max-width:100%;min-width:0}
   </div>
   <div class="table-wrap compact-log-wrap" id="masterTableWrap"></div>
 </div>
+</section>
+
+<!-- AVAILABLE DIE TAB -->
+<section id="tab-availabledie" class="hidden">
+  <div class="panel">
+    <div class="panel-head">
+      <div><h2>Available Die List</h2><span class="sub">Includes dies running today and inactive / not currently running dies. Dies on maintenance, QC hold, or repair are excluded.</span></div>
+      <div class="filters"><input id="availableDieSearch" placeholder="Search die / revision / profile…" oninput="renderAvailableDies()" style="padding:9px;border:1px solid #ccd5e3;border-radius:8px"><button class="btn secondary small" onclick="$('availableDieSearch').value='';renderAvailableDies()">Clear</button><button class="btn secondary small" onclick="exportAvailableDiesCSV()">Export CSV</button></div>
+    </div>
+    <div class="table-wrap compact-log-wrap" id="availableDieTableWrap"></div>
+  </div>
 </section>
 
 <!-- PRODUCTION TAB -->
@@ -975,6 +987,7 @@ function showTab(tab){
   document.querySelectorAll('[id^="tab-"]').forEach(x=>x.classList.add('hidden'));
   $('tab-'+tab).classList.remove('hidden');
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));
+  if(tab==='availabledie') renderAvailableDies();
   if(tab==='production' && !$('editProdId').value) resetProdForm();
   if(tab==='maintenance' && !$('editMaintId').value) resetMaintForm();
   if(tab==='machinerun'){
@@ -1038,6 +1051,7 @@ function renderAll(){
   updateAutoBackupUI();
   renderDashboard();
   renderDies();
+  renderAvailableDies();
   renderProduction();
   renderMaintenance();
   renderLineMatrix();
@@ -2792,6 +2806,75 @@ function renderDies(){
     .sort((a,b)=>a.id.localeCompare(b.id, undefined, {numeric: true, sensitivity: 'base'}));
   
   $('masterTableWrap').innerHTML = sortedDies.length ? `<table><thead><tr><th>Die ID</th><th>Die Revision</th><th>Profile</th><th>Die Side</th><th>Approved life</th><th>Base life</th><th>Running life</th><th>Warn / critical</th><th>Status</th><th>Actions</th></tr></thead><tbody>${sortedDies.map(d=>`<tr><td><strong>${esc(d.id)}</strong></td><td><strong>${esc(d.revision||'—')}</strong></td><td>${esc(d.profile)}</td><td><strong>${esc('Side '+(d.size||'A'))}</strong></td><td>${num(d.life)} m</td><td>${num(d.base)} m</td><td>${num(life(d))} m</td><td>${num(d.warn||db.settings.warn)}% / ${num(d.crit||db.settings.crit)}%</td><td>${badge(status(d))}</td><td><button class="btn secondary small" onclick="editDie('${esc(d.id)}','${esc(d.revision)}','${esc(d.size||'A')}')">Edit</button> <button class="btn secondary small" onclick="showTab('maintenance');prefillMaint('${esc(d.id)}','${esc(d.revision)}')">Log maint.</button> <button class="btn danger small" onclick="deleteDie('${esc(d.id)}','${esc(d.revision)}','${esc(d.size||'A')}')">Delete</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No dies registered matching filter.</div>';
+}
+
+let availableDieSort = {key:'id', direction:1};
+
+function getAvailableDieRows(){
+  const search = ($('availableDieSearch')?.value || '').trim().toLowerCase();
+  return db.dies.filter(d => {
+    const key = getDieKey(d);
+    // Use the latest dated maintenance disposition for this exact die/revision/side.
+    // A later "Ready for use" record releases an earlier QC/repair hold.
+    const logs = db.maintenance.map((m,i)=>({m,i})).filter(x =>
+      makeKey(x.m.dieId,x.m.revision,x.m.side) === key
+    ).sort((a,b)=>String(b.m.date||'').localeCompare(String(a.m.date||'')) || b.i-a.i);
+    const latest = logs.length ? logs[0].m : null;
+    const excludedDispositions = ['Under maintenance','Maintenance','Hold by QC','Under Repair','Discarded'];
+    const unavailable = d.active === 'Under maintenance' ||
+      (latest && excludedDispositions.includes(latest.disposition));
+    if(unavailable) return false;
+    const availability = d.active === 'Inactive' ? 'Inactive / Available' : 'Running';
+    d.__availabilityLabel = availability;
+    return (d.id+' '+(d.revision||'')+' '+(d.profile||'')+' '+(d.size||'A')+' '+availability).toLowerCase().includes(search);
+  });
+}
+
+function sortAvailableDies(key){
+  if(availableDieSort.key===key) availableDieSort.direction *= -1;
+  else { availableDieSort.key=key; availableDieSort.direction=1; }
+  renderAvailableDies();
+}
+
+function availableDieSortValue(d,key){
+  if(key==='id') return String(d.id||'');
+  if(key==='revision') return String(d.revision||'');
+  if(key==='profile') return String(d.profile||'');
+  if(key==='side') return String(d.size||'A');
+  if(key==='availability') return d.__availabilityLabel||'';
+  if(key==='runningLife') return Number(life(d)||0);
+  if(key==='approvedLife') return Number(d.life||0);
+  return '';
+}
+
+function availableDieHeader(key,label){
+  const active=availableDieSort.key===key;
+  const arrow=active?(availableDieSort.direction===1?' ▲':' ▼'):' ↕';
+  return `<th><button type="button" onclick="sortAvailableDies('${key}')" style="border:0;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer;padding:3px 0;white-space:nowrap" title="Sort by ${label}">${label}${arrow}</button></th>`;
+}
+
+function renderAvailableDies(){
+  const rows = getAvailableDieRows().sort((a,b)=>{
+    const av=availableDieSortValue(a,availableDieSort.key), bv=availableDieSortValue(b,availableDieSort.key);
+    let cmp;
+    if(typeof av==='number' && typeof bv==='number') cmp=av-bv;
+    else cmp=String(av).localeCompare(String(bv),undefined,{numeric:true,sensitivity:'base'});
+    return cmp*availableDieSort.direction;
+  });
+  const wrap = $('availableDieTableWrap');
+  if(!wrap) return;
+  wrap.innerHTML = rows.length ? `<table><thead><tr>${availableDieHeader('id','Die ID')}${availableDieHeader('revision','Revision')}${availableDieHeader('profile','Profile')}${availableDieHeader('side','Side')}${availableDieHeader('availability','Availability')}${availableDieHeader('runningLife','Running life (m)')}${availableDieHeader('approvedLife','Approved life (m)')}</tr></thead><tbody>${rows.map(d=>`<tr><td><strong>${esc(d.id)}</strong></td><td>${esc(d.revision||'—')}</td><td>${esc(d.profile||'—')}</td><td>Side ${esc(d.size||'A')}</td><td>${d.__availabilityLabel==='Running'?'<span class="status normal">Running</span>':'<span class="status inactive">Inactive / Available</span>'}</td><td>${num(life(d))}</td><td>${num(d.life)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No available dies found. Dies on maintenance, QC hold, under repair, or discarded are not listed.</div>';
+}
+
+function exportAvailableDiesCSV(){
+  const rows=getAvailableDieRows();
+  if(!rows.length){alert('No available dies to export for the current search.');return;}
+  const headers=['Die ID','Revision','Profile','Side','Availability','Running Life (m)','Approved Life (m)'];
+  const csv=[headers.map(csvCell).join(','),...rows.map(d=>[
+    d.id,d.revision||'',d.profile||'',`Side ${d.size||'A'}`,d.__availabilityLabel,
+    Number(life(d)||0),Number(d.life||0)
+  ].map(csvCell).join(','))].join('\r\n');
+  downloadReportCSV(csv,'available_die_list_'+today()+'.csv');
 }
 
 function deleteDie(id, rev, size){
