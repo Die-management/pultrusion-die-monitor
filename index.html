@@ -27,9 +27,11 @@ h1{font-size:23px;margin:0}header p{margin:4px 0 0;color:#d5dfed}.wrap{max-width
 .die-card-rev{font-size:12px;color:var(--muted);font-weight:600}
 
 /* LED Indicator for Yesterday's Running / Non-running Dies */
-.active-led{width:10px;height:10px;background-color:#16834a;border-radius:50%;display:inline-block;box-shadow:0 0 6px #16834a;animation:pulse-led 1.5s infinite}
-.inactive-led{width:10px;height:10px;background-color:#c62828;border-radius:50%;display:inline-block;box-shadow:0 0 6px #c62828}
-@keyframes pulse-led{0%{transform:scale(0.95);box-shadow:0 0 0 0 rgba(22,131,74,0.7)}70%{transform:scale(1);box-shadow:0 0 0 6px rgba(22,131,74,0)}100%{transform:scale(0.95);box-shadow:0 0 0 0 rgba(22,131,74,0)}}
+.active-led,.inactive-led{width:10px;height:10px;border-radius:50%;display:inline-block;flex:0 0 10px}
+.active-led{background-color:#16834a;box-shadow:0 0 0 0 rgba(22,131,74,.7);animation:pulse-led-green 1.25s infinite}
+.inactive-led{background-color:#c62828;box-shadow:0 0 0 0 rgba(198,40,40,.7);animation:pulse-led-red 1.25s infinite}
+@keyframes pulse-led-green{0%{transform:scale(.9);box-shadow:0 0 0 0 rgba(22,131,74,.7)}70%{transform:scale(1.15);box-shadow:0 0 0 7px rgba(22,131,74,0)}100%{transform:scale(.9);box-shadow:0 0 0 0 rgba(22,131,74,0)}}
+@keyframes pulse-led-red{0%{transform:scale(.9);box-shadow:0 0 0 0 rgba(198,40,40,.7)}70%{transform:scale(1.15);box-shadow:0 0 0 7px rgba(198,40,40,0)}100%{transform:scale(.9);box-shadow:0 0 0 0 rgba(198,40,40,0)}}
 
 .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:900px}th,td{text-align:left;padding:11px 12px;border-bottom:1px solid #edf0f5;white-space:nowrap}th{background:#f8faff;color:#526078;font-size:11px;text-transform:uppercase;letter-spacing:.04em}tr:last-child td{border-bottom:0}
 .status{display:inline-flex;padding:4px 9px;border-radius:99px;font-weight:800;font-size:11px}.repair{background:#e6eaff;color:#293b8f}.normal{background:#e4f7eb;color:#116536}.warning{background:#fff0d3;color:#8a4b00}.critical{background:#fde7e7;color:#a11b1b}.inactive{background:#e9edf2;color:#596579}
@@ -65,16 +67,16 @@ h1{font-size:23px;margin:0}header p{margin:4px 0 0;color:#d5dfed}.wrap{max-width
 .stream-box.s-stopped{border-color:#fca5a5;background:#fef2f2}
 .stream-label{font-size:11px;font-weight:800;color:#475569;margin-bottom:4px;display:flex;align-items:center;justify-content:center;gap:6px}
 .stream-status-dot{display:inline-block;width:9px;height:9px;min-width:9px;border-radius:50%;vertical-align:middle}
-.stream-status-dot.running{background:#16a34a;box-shadow:0 0 0 0 rgba(22,163,74,.55);animation:streamGreenPulse 1.5s infinite}
-.stream-status-dot.stopped{background:#dc2626;box-shadow:0 0 0 0 rgba(220,38,38,.55);animation:streamRedPulse 1.5s infinite}
+.stream-status-dot.running{background:#16a34a;box-shadow:0 0 0 0 rgba(22,163,74,.55);animation:streamGreenPulse 1.15s infinite}
+.stream-status-dot.stopped{background:#dc2626;box-shadow:0 0 0 0 rgba(220,38,38,.55);animation:streamRedPulse 1.15s infinite}
 .running-dots{display:inline-flex;align-items:center;gap:3px;margin-left:3px;vertical-align:middle}
 .running-dots span{width:5px;height:5px;border-radius:50%;background:#16a34a;display:inline-block;animation:runningThreeDots 1.1s infinite ease-in-out}
 .running-dots span:nth-child(2){animation-delay:0.2s}
 .running-dots span:nth-child(3){animation-delay:0.4s}
 @keyframes runningThreeDots{0%,80%,100%{transform:translateX(0) scale(0.65);opacity:0.35}40%{transform:translateX(2px) scale(1.15);opacity:1}}
-@keyframes streamGreenPulse{0%{box-shadow:0 0 0 0 rgba(22,163,74,.55)}70%{box-shadow:0 0 0 7px rgba(22,163,74,0)}100%{box-shadow:0 0 0 0 rgba(22,163,74,0)}}
-@keyframes streamRedPulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.55)}70%{box-shadow:0 0 0 7px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
-@media(prefers-reduced-motion:reduce){.stream-status-dot,.running-dots span{animation:none!important}}
+@keyframes streamGreenPulse{0%{transform:scale(.85);opacity:.85;box-shadow:0 0 0 0 rgba(22,163,74,.65)}50%{transform:scale(1.2);opacity:1}70%{box-shadow:0 0 0 7px rgba(22,163,74,0)}100%{transform:scale(.85);opacity:.85;box-shadow:0 0 0 0 rgba(22,163,74,0)}}
+@keyframes streamRedPulse{0%{transform:scale(.85);opacity:.85;box-shadow:0 0 0 0 rgba(220,38,38,.65)}50%{transform:scale(1.2);opacity:1}70%{box-shadow:0 0 0 7px rgba(220,38,38,0)}100%{transform:scale(.85);opacity:.85;box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+
 .oee-pill{display:inline-flex;padding:3px 8px;border-radius:99px;font-size:11px;font-weight:800}
 .oee-high{background:#e4f7eb;color:#116536}
 .oee-mid{background:#fff0d3;color:#8a4b00}
@@ -630,9 +632,14 @@ function normalizeLineCode(raw){
 }
 
 function getYesterdayDate() {
-  let d = new Date();
+  // Use the browser's local calendar date. toISOString() converts to UTC and
+  // can shift the production date near midnight in India.
+  const d = new Date();
   d.setDate(d.getDate() - 1);
-  return d.toISOString().slice(0,10);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 function toggleDieGrid(){
@@ -1157,7 +1164,7 @@ function renderLineMatrix(){
             const runningDotsHtml = sRun ? '<span class="running-dots" aria-hidden="true"><span></span><span></span><span></span></span>' : '';
             return `
               <div class="stream-box ${sRun ? 's-running' : 's-stopped'}">
-                <div class="stream-label">${!sRun ? '<span class="stream-status-dot stopped" aria-label="Stopped"></span>' : ''}${s} · ${sRun ? 'Running' : 'Stopped'}</div>
+                <div class="stream-label"><span class="stream-status-dot ${sRun ? 'running' : 'stopped'}" aria-label="${sRun ? 'Running' : 'Stopped'}"></span>${s} · ${sRun ? 'Running' : 'Stopped'}</div>
                 <button class="btn small ${sRun ? 'secondary' : 'danger'}" style="width:100%;padding:5px 6px;font-size:11px" onclick="handleStreamToggleClick('${line}','${s}')">
                   ${sRun ? 'Running' : 'Stopped'}
                 </button>
@@ -2229,10 +2236,14 @@ function renderOeeDashboard(){
       return;
     }
     let dRowsHtml = '';
+    const dailyOeeValues = [];
     datesToShow.forEach(dt => {
       targetLines.forEach(line => {
         const st = computeLinePeriodOee(line, dt, false);
         if(!st.hasData && !dFilter) return;
+        if(st.hasData && !st.missingIdealSpeed && Number.isFinite(Number(st.oee))){
+          dailyOeeValues.push(Number(st.oee));
+        }
         dRowsHtml += `
           <tr>
             <td><strong>${esc(dt)}</strong></td>
@@ -2268,6 +2279,12 @@ function renderOeeDashboard(){
           </tr>
         </thead>
         <tbody>${dRowsHtml}</tbody>
+        ${dailyOeeValues.length ? `<tfoot>
+          <tr style="background:#eef4ff;font-weight:800">
+            <td colspan="10">Average Daily OEE (${dailyOeeValues.length} valid line/day value${dailyOeeValues.length===1?'':'s'})</td>
+            <td>${oeeBadge(dailyOeeValues.reduce((sum,v)=>sum+v,0)/dailyOeeValues.length,true)}</td>
+          </tr>
+        </tfoot>` : ''}
       </table>
     ` : '<div class="empty">No machine activity logged for the selected date/line filter.</div>';
   } else if(viewMode === 'monthly'){
@@ -2454,7 +2471,7 @@ function renderDashboard(){
     $('dieGrid').innerHTML = groupedDies.length ? groupedDies.map(g=>`
       <div class="die-card" onclick="openDieModal('${esc(g.id)}','${esc(g.revision)}')">
         <div class="die-card-header">
-          <span class="die-card-id">${esc(g.id)}${g.runningYesterday ? '' : ' <span class="inactive-led" title="Not running in yesterday production"></span>'}</span>
+          <span class="die-card-id" style="display:inline-flex;align-items:center;gap:7px">${esc(g.id)} <span class="${g.runningYesterday ? 'active-led' : 'inactive-led'}" title="${g.runningYesterday ? 'Ran in yesterday production' : 'Not running in yesterday production'}" aria-label="${g.runningYesterday ? 'Ran yesterday' : 'Did not run yesterday'}"></span></span>
           <span class="die-card-rev">${esc(g.revision||'—')}</span>
         </div>
         <div style="font-size:12px;color:var(--muted)">${esc(g.profile)}</div>
