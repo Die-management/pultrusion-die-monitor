@@ -757,9 +757,34 @@ function enforceMachineRunLogDeletions(data){
   if(deletedIds.size) data.machineRunLogs=data.machineRunLogs.filter(x=>!deletedIds.has(String(x && x.id || '')));
   return data;
 }
+function ensureProductionLogIds(data){
+  if(!data || typeof data !== 'object') return data;
+  if(!Array.isArray(data.production)) data.production=[];
+  data.production.forEach((p,index)=>{
+    if(p && (p.id === undefined || p.id === null || String(p.id).trim() === '')){
+      // Deterministic legacy ID so every browser derives the same ID for an older row.
+      const raw=JSON.stringify([p.date||'',p.dieId||'',p.revision||'',p.side||'A',p.machine||'',p.shift||'',p.length||0,p.rejection||0,p.operator||'',p.remarks||'',index]);
+      let hash=2166136261;
+      for(let i=0;i<raw.length;i++){ hash^=raw.charCodeAt(i); hash=Math.imul(hash,16777619); }
+      p.id='PROD-LEGACY-'+(hash>>>0).toString(16);
+    }
+  });
+  if(!Array.isArray(data.productionDeletions)) data.productionDeletions=[];
+  return data;
+}
+function enforceProductionLogDeletions(data){
+  ensureProductionLogIds(data);
+  const deletedIds=new Set(data.productionDeletions.map(x=>String(x && x.id || '')).filter(Boolean));
+  if(deletedIds.size) data.production=data.production.filter(x=>!deletedIds.has(String(x && x.id || '')));
+  return data;
+}
 function mergeThreeWay(base, local, remote, path){
   const result=mergeThreeWayCore(base,local,remote,path);
-  return path === 'root' ? enforceMachineRunLogDeletions(result) : result;
+  if(path === 'root'){
+    enforceMachineRunLogDeletions(result);
+    enforceProductionLogDeletions(result);
+  }
+  return result;
 }
 function cloneData(value){ return JSON.parse(JSON.stringify(value)); }
 function firestorePayloadSize(value){ return new Blob([JSON.stringify(value)]).size; }
@@ -2878,15 +2903,17 @@ function exportAvailableDiesCSV(){
 }
 
 function deleteDie(id, rev, size){
-  let k = makeKey(id, rev, size);
-  let dieLabel = `${id} (Rev: ${rev || '—'}, Side ${size || 'A'})`;
-  
-  if(confirm(`Are you sure you want to delete ${dieLabel} from the Die Master? This will also remove associated production entries and maintenance history for this specific die revision/side.`)){
+  const k = makeKey(id, rev, size);
+  const dieLabel = `${id} (Rev: ${rev || '—'}, Side ${size || 'A'})`;
+
+  // Removing a Die Master record must never remove historical production or
+  // maintenance records. Those records are independent, permanent history.
+  if(confirm(`Delete ${dieLabel} from the Die Master?
+
+The die will be removed from the master list, but all saved production entries and maintenance history will be retained.`)){
     db.dies = db.dies.filter(x => getDieKey(x) !== k);
-    db.production = db.production.filter(p => makeKey(p.dieId, p.revision, p.side) !== k);
-    db.maintenance = db.maintenance.filter(m => makeKey(m.dieId, m.revision, m.side) !== k);
     save();
-    alert('Die and its associated records have been deleted successfully.');
+    alert('Die removed from Die Master. All associated production and maintenance history has been retained.');
   }
 }
 
@@ -3204,10 +3231,16 @@ function renderProduction(){
 }
 
 function deleteProduction(id){
-  if(confirm('Delete this production entry?')){
-    db.production = db.production.filter(p=>p.id!==id);
-    save();
+  const entry = db.production.find(p=>String(p.id)===String(id));
+  if(!entry) return;
+  const label = `${entry.date || 'Unknown date'} — ${entry.dieId || 'Unknown die'} — ${num(entry.length)} m`;
+  if(!confirm(`Permanently delete this production log entry?\\n\\n${label}\\n\\nThis deletion will sync to all users and the entry will not return after refresh or cloud synchronisation.`)) return;
+  if(!Array.isArray(db.productionDeletions)) db.productionDeletions=[];
+  if(!db.productionDeletions.some(x=>String(x && x.id)===String(id))){
+    db.productionDeletions.push({id:String(id),deletedAt:new Date().toISOString(),deletedBy:auth.currentUser ? auth.currentUser.uid : 'unknown'});
   }
+  db.production = db.production.filter(p=>String(p.id)!==String(id));
+  save();
 }
 
 function resetMaintForm(){
