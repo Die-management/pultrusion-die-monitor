@@ -263,6 +263,8 @@ button,input,select,textarea{max-width:100%;min-width:0}
 @media(max-width:760px){.four-month-mini-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
 @media(max-width:420px){.four-month-mini-grid{grid-template-columns:1fr!important}}
 
+body.operator-mode #machineRunLogPanel{display:none!important}
+body.operator-mode .tabs .tab:not([data-tab="machinerun"]){display:none!important}
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
@@ -274,9 +276,9 @@ button,input,select,textarea{max-width:100%;min-width:0}
 <section id="authGate" aria-label="Employee sign in">
   <div class="auth-card">
     <h2>🔐 KECI Die Life Monitor</h2>
-    <p>Sign in with your authorized employee account to access production and die-life records.</p>
+    <p>Sign in with your employee email or operator login ID.</p>
     <form id="authLoginForm">
-      <div class="field"><label for="authEmail">Employee email</label><input id="authEmail" type="email" autocomplete="username" required placeholder="name@company.com"></div>
+      <div class="field"><label for="authEmail">Email / Operator Login ID</label><input id="authEmail" type="text" autocomplete="username" required placeholder="name@company.com"></div>
       <div class="field"><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" required placeholder="Enter password"></div>
       <button class="btn" id="authSignInBtn" type="submit">Sign in</button>
     </form>
@@ -528,7 +530,7 @@ button,input,select,textarea{max-width:100%;min-width:0}
   </div>
 
   <!-- MACHINE RUN & DOWNTIME LOG + EXCEL/CSV IMPORT -->
-  <div class="panel">
+  <div class="panel" id="machineRunLogPanel">
     <div class="panel-head">
       <div>
         <h2>Machine Run &amp; Downtime Log</h2>
@@ -558,7 +560,14 @@ button,input,select,textarea{max-width:100%;min-width:0}
 <div class="field"><label>Default warning threshold (%)</label><input id="sWarn" type="number" min="1" max="100" value="95"></div><div class="field"><label>Default critical threshold (%)</label><input id="sCrit" type="number" min="1" max="200" value="100"></div><div class="field"><label>Popup behaviour</label><select id="sPopup"><option value="once">Show once per page session per die</option><option value="always">Show whenever critical dies exist</option><option value="off">Dashboard banner only</option></select></div>
 <div class="field"><label>Daily cloud backup</label><select id="sAutoBackup"><option value="on">Enabled (first connection each day)</option><option value="off">Disabled</option></select><small class="sub" id="autoBackupStatusText">Cloud backup status will appear here</small></div>
 </div><div class="form-actions"><button class="btn" onclick="saveSettings()">Save settings</button><button class="btn secondary" onclick="downloadBackup()">Download backup</button><button class="btn secondary" onclick="showCloudHistory()">View change history</button><button class="btn secondary" onclick="restoreLastVersion()">Restore previous version</button><label class="btn secondary" for="importFile">Import backup</label><input id="importFile" class="hidden" type="file" accept=".json,application/json" onchange="importBackup(event)"></div><p class="note">Cloud sync uses conflict-aware Firestore transactions. Daily cloud snapshots and recoverable change history are stored in Firestore while the app is in use. Keep an external JSON backup as an additional safeguard.</p></div></div>
-<div class="panel"><div class="panel-head"><h2>Demo data</h2></div><div class="panel-body"><p>Load sample dies and production to explore the dashboard. This will replace current data.</p><button class="btn" onclick="loadDemo()">Load / reset to demo data</button> <button class="btn danger" onclick="clearAll()">Clear all saved data</button></div></div>
+<div class="panel"><div class="panel-head"><h2>Operator Login Management</h2></div><div class="panel-body">
+<p class="note">Create a named operator ID and password. Operators can only view the live stream matrix and start/stop individual streams.</p>
+<form id="operatorCreateForm"><div class="form-grid">
+<div class="field"><label>Operator name *</label><input id="operatorName" required placeholder="e.g. Ramesh Patil"></div>
+<div class="field"><label>Operator login ID *</label><input id="operatorLoginId" required placeholder="e.g. ramesh.patil" autocomplete="off"></div>
+<div class="field"><label>Password * (minimum 6 characters)</label><input id="operatorPassword" type="password" minlength="6" required placeholder="Set operator password"></div>
+</div><div class="form-actions"><button class="btn" type="submit" id="createOperatorBtn">Create operator login</button></div></form>
+<div id="operatorAdminStatus" class="note" role="status"></div></div></div><div class="panel"><div class="panel-head"><h2>Demo data</h2></div><div class="panel-body"><p>Load sample dies and production to explore the dashboard. This will replace current data.</p><button class="btn" onclick="loadDemo()">Load / reset to demo data</button> <button class="btn danger" onclick="clearAll()">Clear all saved data</button></div></div>
 </section>
 
 <div class="footer">Prototype dashboard • Sample values are illustrative • Validate approved die-life limits with engineering / tool-room before production use.</div>
@@ -580,6 +589,12 @@ const dbCloud = firebase.firestore();
 const auth = firebase.auth();
 let firestoreUnsubscribe = null;
 let authInitialized = false;
+let currentUserRole = "admin";
+let currentUserDisplayName = "";
+let roleLoadGeneration = 0;
+const OPERATOR_LOGIN_DOMAIN = "operator.keci.local";
+const operatorAuthApp = firebase.initializeApp(firebaseConfig, "operatorProvisioning");
+const operatorAuth = operatorAuthApp.auth();
 
 const LINES = ['L-1', 'L-2', 'L-3', 'L-4', 'L-5', 'L-6', 'L-7', 'L-8'];
 const STREAMS = ['S-1', 'S-2', 'S-3'];
@@ -797,6 +812,67 @@ function cloudActor(){
   if(!user) throw new Error('You must be signed in to save data.');
   return user.uid;
 }
+function isOperator(){ return currentUserRole === 'operator'; }
+function normalizeLoginId(value){
+  const raw=String(value||'').trim().toLowerCase();
+  return raw.includes('@') ? raw : raw.replace(/[^a-z0-9._-]/g,'')+'@'+OPERATOR_LOGIN_DOMAIN;
+}
+function applyRoleLayout(){
+  document.body.classList.toggle('operator-mode',isOperator());
+  document.querySelectorAll('.tabs .tab').forEach(tab=>tab.classList.toggle('hidden',isOperator() && tab.dataset.tab!=='machinerun'));
+  document.querySelectorAll('header .actions button').forEach(btn=>{
+    if(btn.textContent.includes('Export data') || btn.textContent.includes('Export die report') || btn.textContent.includes('Enter production')) btn.classList.toggle('hidden',isOperator());
+  });
+  if(isOperator()){
+    document.querySelectorAll('[id^="tab-"]').forEach(el=>el.classList.add('hidden'));
+    $('tab-machinerun').classList.remove('hidden');
+    document.querySelectorAll('.tabs .tab').forEach(t=>t.classList.toggle('active',t.dataset.tab==='machinerun'));
+    const log=$('machineRunLogPanel'); if(log) log.classList.add('hidden');
+    $('signedInUser').textContent=(currentUserDisplayName || auth.currentUser?.email || 'Operator')+' · Operator';
+  } else {
+    const log=$('machineRunLogPanel'); if(log) log.classList.remove('hidden');
+    $('signedInUser').textContent=auth.currentUser?.email || 'Signed in';
+  }
+  renderLineMatrix();
+}
+async function loadCurrentUserRole(user){
+  const generation=++roleLoadGeneration;
+  currentUserRole='admin'; currentUserDisplayName=user.displayName||user.email||'';
+  const snap=await dbCloud.collection('userRoles').doc(user.uid).get();
+  if(generation!==roleLoadGeneration) return;
+  if(snap.exists){
+    const data=snap.data()||{};
+    currentUserRole=String(data.role||'admin').toLowerCase()==='operator'?'operator':'admin';
+    currentUserDisplayName=data.displayName||user.displayName||user.email||'';
+  }
+  if(generation===roleLoadGeneration) applyRoleLayout();
+}
+async function createOperatorLogin(event){
+  event.preventDefault();
+  if(isOperator()) return alert('Operators cannot create accounts.');
+  const name=$('operatorName').value.trim(), loginId=$('operatorLoginId').value.trim(), password=$('operatorPassword').value;
+  if(!name || !loginId || password.length<6) return alert('Enter operator name, login ID and a password of at least 6 characters.');
+  const email=normalizeLoginId(loginId), btn=$('createOperatorBtn'), status=$('operatorAdminStatus');
+  btn.disabled=true; btn.textContent='Creating…'; status.textContent='';
+  let created=null;
+  try{
+    const credential=await operatorAuth.createUserWithEmailAndPassword(email,password);
+    created=credential.user; await created.updateProfile({displayName:name});
+    await dbCloud.collection('userRoles').doc(created.uid).set({
+      uid:created.uid, role:'operator', displayName:name, loginId:loginId,
+      createdAt:firebase.firestore.FieldValue.serverTimestamp(), createdBy:auth.currentUser.uid
+    });
+    $('operatorCreateForm').reset();
+    status.textContent='Operator login created successfully. Login ID: '+loginId; status.style.color='#16834a';
+  }catch(err){
+    if(created){ try{ await created.delete(); }catch(cleanErr){ console.error('Operator account cleanup failed:',cleanErr); } }
+    status.textContent='Could not create operator: '+(err.code==='auth/email-already-in-use'?'Login ID already exists.':err.message);
+    status.style.color='#b42318';
+  }finally{
+    btn.disabled=false; btn.textContent='Create operator login';
+    try{ await operatorAuth.signOut(); }catch(_){}
+  }
+}
 function setAuthStatus(message, isError=true){
   const el=$('authStatus');
   if(el){ el.textContent=message || ''; el.style.color=isError ? '#b42318' : '#16834a'; }
@@ -806,29 +882,33 @@ async function signOutEmployee(){
   catch(err){ alert('Unable to sign out: '+err.message); }
 }
 async function sendPasswordReset(){
-  const email=($('authEmail')?.value || '').trim();
-  if(!email){ setAuthStatus('Enter your employee email first.'); $('authEmail')?.focus(); return; }
+  const email=normalizeLoginId($('authEmail')?.value || '');
+  if(!String($('authEmail')?.value || '').trim()){ setAuthStatus('Enter your employee email or operator login ID first.'); $('authEmail')?.focus(); return; }
   try{
     await auth.sendPasswordResetEmail(email);
     setAuthStatus('Password reset email sent. Check your inbox.',false);
   }catch(err){ setAuthStatus(err.message); }
 }
-function handleAuthState(user){
+async function handleAuthState(user){
   authInitialized=true;
   if(user){
     document.body.classList.remove('auth-locked');
-    $('authGate').style.display='none';
-    $('signedInUser').textContent=user.email || 'Signed in';
-    setAuthStatus('');
-    if(!firestoreUnsubscribe) loadFirebaseData();
+    $('authGate').style.display='none'; setAuthStatus('');
+    try{
+      await loadCurrentUserRole(user);
+      if(!firestoreUnsubscribe) loadFirebaseData();
+      if(isOperator()) showTab('machinerun');
+    }catch(err){
+      console.error(err); await auth.signOut();
+      document.body.classList.add('auth-locked'); $('authGate').style.display='flex';
+      setAuthStatus('Unable to verify access role. Check Firestore userRoles permissions: '+err.message);
+    }
   }else{
+    roleLoadGeneration++; currentUserRole='admin'; currentUserDisplayName='';
     if(firestoreUnsubscribe){ firestoreUnsubscribe(); firestoreUnsubscribe=null; }
-    cloudSyncReady=false;
-    lastSyncedDb=null;
-    document.body.classList.add('auth-locked');
-    $('authGate').style.display='flex';
-    $('signedInUser').textContent='';
-    setAuthStatus('');
+    cloudSyncReady=false; lastSyncedDb=null;
+    document.body.classList.add('auth-locked'); document.body.classList.remove('operator-mode');
+    $('authGate').style.display='flex'; $('signedInUser').textContent=''; setAuthStatus('');
   }
 }
 function loadFirebaseData(){
@@ -893,6 +973,24 @@ async function persistCloudSnapshot(){
   const local=cloneData(db);
   const base=cloneData(lastSyncedDb || {});
   const mainRef=dbCloud.collection('monitorData').doc('mainState');
+  // Operator stream actions sync directly to the shared live document. They do not
+  // create audit snapshots or daily backups, so operator rules need only mainState access.
+  if(isOperator()){
+    await dbCloud.runTransaction(async tx=>{
+      const mainSnap=await tx.get(mainRef);
+      if(!mainSnap.exists) throw new Error('The shared monitor database has not been initialized by an administrator.');
+      const remote=mainSnap.data();
+      const merged=mergeThreeWay(base,local,remote,'root');
+      assertFirestoreSize(merged,'Main database');
+      tx.set(mainRef,merged);
+    });
+    const confirmed=(await mainRef.get()).data();
+    lastSyncedDb=cloneData(confirmed);
+    db=mergeThreeWay(confirmed,cloneData(db),confirmed,'root');
+    cloudSyncError='';
+    renderAll();
+    return;
+  }
   const auditRef=dbCloud.collection('monitorChangeHistory').doc();
   await dbCloud.runTransaction(async tx=>{
     const mainSnap=await tx.get(mainRef);
@@ -1009,6 +1107,7 @@ function isDieRunningYesterday(dieId, revision){
 }
 
 function showTab(tab){
+  if(isOperator() && tab!=='machinerun') tab='machinerun';
   document.querySelectorAll('[id^="tab-"]').forEach(x=>x.classList.add('hidden'));
   $('tab-'+tab).classList.remove('hidden');
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));
@@ -1033,6 +1132,7 @@ function showTab(tab){
 }
 
 function handleTabClick(tab){
+  if(isOperator() && tab!=='machinerun') return;
   if(tab === 'settings' && !settingsUnlocked){
     $('modalHost').innerHTML = `
       <div class="modal-backdrop" role="dialog" aria-modal="true">
@@ -1180,12 +1280,10 @@ function renderLineMatrix(){
             <div class="line-title">${line} <span class="status ${isStopped ? 'critical' : 'normal'}">${isStopped ? 'Stopped' : 'Running <span class="running-dots" aria-hidden="true"><span></span><span></span><span></span></span>'}</span></div>
             <div class="sub">Active streams: <strong>${activeStreamsCount}/3</strong></div>
           </div>
-          <button class="btn small ${isStopped ? '' : 'danger'}" onclick="handleLineToggleClick('${line}')">
-            ${isStopped ? '▶ Start Line' : '⏹ Stop Line'}
-          </button>
+          ${isOperator() ? '' : `<button class="btn small ${isStopped ? '' : 'danger'}" onclick="handleLineToggleClick('${line}')">${isStopped ? '▶ Start Line' : '⏹ Stop Line'}</button>`}
         </div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#fff;padding:8px 10px;border-radius:8px;border:1px solid #e2e8f0">
+        ${isOperator() ? '' : `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#fff;padding:8px 10px;border-radius:8px;border:1px solid #e2e8f0">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <label style="font-size:12px;font-weight:700;color:#475569">Actual Speed (m/min):</label>
             <input type="number" step="0.01" min="0.01" value="${esc(st.speed)}" onchange="updateLineSpeed('${line}', this.value)" style="width:90px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-weight:700">
@@ -1194,7 +1292,7 @@ function renderLineMatrix(){
             <label style="font-size:12px;font-weight:700;color:#1d4ed8">Ideal Speed (m/min):</label>
             <input type="number" step="0.01" min="0.01" placeholder="Set standard" value="${esc(st.idealSpeed ?? '')}" onchange="updateLineIdealSpeed('${line}', this.value)" style="width:110px;padding:5px 8px;border:1px solid #93c5fd;border-radius:6px;font-weight:700">
           </div>
-        </div>
+        </div>`}
 
         <div class="stream-row">
           ${STREAMS.map(s => {
@@ -1205,7 +1303,7 @@ function renderLineMatrix(){
               <div class="stream-box ${sRun ? 's-running' : 's-stopped'}">
                 <div class="stream-label"><span class="stream-status-dot ${sRun ? 'running' : 'stopped'}" aria-label="${sRun ? 'Running' : 'Stopped'}"></span>${s} · ${sRun ? 'Running' : 'Stopped'}</div>
                 <button class="btn small ${sRun ? 'secondary' : 'danger'}" style="width:100%;padding:5px 6px;font-size:11px" onclick="handleStreamToggleClick('${line}','${s}')">
-                  ${sRun ? 'Running' : 'Stopped'}
+                  ${isOperator() ? (sRun ? '⏹ Stop Stream' : '▶ Start Stream') : (sRun ? 'Running' : 'Stopped')}
                 </button>
                 ${!sRun && stopTs ? `<div style="font-size:10px;color:#991b1b;margin-top:4px">${esc(stopTs.replace('T',' '))}</div>` : ''}
               </div>
@@ -1260,6 +1358,7 @@ function migrateActualSpeedHistoryFromLogs(){
 }
 
 function updateLineSpeed(line, val){
+  if(isOperator()) return;
   ensureMachineStateShape();
   const speed = Number(val);
   if(isNaN(speed) || speed <= 0) return;
@@ -1273,6 +1372,7 @@ function updateLineSpeed(line, val){
 }
 
 function updateLineIdealSpeed(line, val){
+  if(isOperator()) return;
   ensureMachineStateShape();
   if(!LINES.includes(line)) return;
   const textVal = String(val ?? '').trim();
@@ -1296,6 +1396,7 @@ function updateLineIdealSpeed(line, val){
 }
 
 function openStopConfirmModal(line, targetStream){
+  if(isOperator() && !STREAMS.includes(targetStream)) return alert('Operators can only control individual streams.');
   // targetStream is 'S-1', 'S-2', 'S-3', or 'ALL'
   const dtNow = nowLocalInput();
   const label = targetStream === 'ALL' ? `${line} (All Streams S-1, S-2, S-3)` : `${line} — Stream ${targetStream}`;
@@ -1346,6 +1447,7 @@ function calcRawElapsedMinutes(stopDateTime, resumeDateTime){
 }
 
 function confirmStopAction(line, targetStream){
+  if(isOperator() && !STREAMS.includes(targetStream)) return alert('Operator permission denied.');
   ensureMachineStateShape();
   const stopDt = $('stopConfirmDateTime')?.value || nowLocalInput();
   const reason = ($('stopConfirmReason')?.value || '').trim();
@@ -1403,6 +1505,7 @@ function confirmStopAction(line, targetStream){
 }
 
 function openStartConfirmModal(line, targetStream){
+  if(isOperator() && !STREAMS.includes(targetStream)) return alert('Operators can only control individual streams.');
   // targetStream is 'S-1', 'S-2', 'S-3', or 'ALL'
   const dtNow = nowLocalInput();
   const label = targetStream === 'ALL' ? `${line} (All Streams S-1, S-2, S-3)` : `${line} — Stream ${targetStream}`;
@@ -1425,6 +1528,7 @@ function openStartConfirmModal(line, targetStream){
 }
 
 function confirmStartAction(line, targetStream){
+  if(isOperator() && !STREAMS.includes(targetStream)) return alert('Operator permission denied.');
   ensureMachineStateShape();
   const st = db.lineStates[line];
   const startDt = $('startConfirmDateTime')?.value || nowLocalInput();
@@ -1504,6 +1608,7 @@ function handleStreamToggleClick(line, stream){
 }
 
 function handleLineToggleClick(line){
+  if(isOperator()) return alert('Operator accounts can only start or stop individual streams.');
   ensureMachineStateShape();
   const st = db.lineStates[line];
   const activeStreamsCount = STREAMS.filter(s => st.streams[s] === 'Running').length;
@@ -3348,6 +3453,7 @@ function deleteMaintenance(id){
 }
 
 function saveSettings(){
+  if(isOperator()) return alert('Access denied.');
   db.settings.warn = Number($('sWarn').value);
   db.settings.crit = Number($('sCrit').value);
   db.settings.popup = $('sPopup').value;
@@ -3596,7 +3702,7 @@ function clearAll(){
 ensureMachineStateShape();
 $('authLoginForm').addEventListener('submit', async event=>{
   event.preventDefault();
-  const email=$('authEmail').value.trim();
+  const email=normalizeLoginId($('authEmail').value);
   const password=$('authPassword').value;
   const button=$('authSignInBtn');
   button.disabled=true;
@@ -3614,6 +3720,7 @@ $('authLoginForm').addEventListener('submit', async event=>{
   }
 });
 $('authResetBtn').addEventListener('click',sendPasswordReset);
+$('operatorCreateForm')?.addEventListener('submit',createOperatorLogin);
 auth.onAuthStateChanged(handleAuthState,err=>{
   console.error('Firebase Authentication error:',err);
   setAuthStatus('Authentication could not be initialized: '+err.message);
