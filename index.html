@@ -274,15 +274,15 @@ button,input,select,textarea{max-width:100%;min-width:0}
 <section id="authGate" aria-label="Employee sign in">
   <div class="auth-card">
     <h2>🔐 KECI Die Life Monitor</h2>
-    <p>Operators: sign in with your name and password. Administrators: use your existing email and password.</p>
+    <p>Sign in with your authorized employee account to access production and die-life records.</p>
     <form id="authLoginForm">
-      <div class="field"><label for="authLoginId">Login ID / Operator name</label><input id="authLoginId" type="text" autocomplete="username" required placeholder="Enter your name or admin email"></div>
+      <div class="field"><label for="authEmail">Employee email</label><input id="authEmail" type="email" autocomplete="username" required placeholder="name@company.com"></div>
       <div class="field"><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" required placeholder="Enter password"></div>
       <button class="btn" id="authSignInBtn" type="submit">Sign in</button>
     </form>
-    
+    <button class="btn secondary" type="button" id="authResetBtn">Forgot password?</button>
     <div id="authStatus" role="status" aria-live="polite"></div>
-    <div class="note">Operator accounts are created by an administrator. No operator email address is required.</div>
+    <div class="note">Accounts are created by the Firebase project administrator. Public self-registration is disabled.</div>
   </div>
 </section>
 <header><div><h1>⚙ KECI Die Life Monitor</h1><p>Production • Tool room • Maintenance • Line OEE | Life tracked in running metres</p></div><div class="actions"><span class="auth-user" id="signedInUser"></span><button class="btn secondary" onclick="signOutEmployee()">Sign out</button><button class="btn secondary" onclick="exportData()">Export data (JSON)</button><button class="btn secondary" onclick="openDieReportOptions()">Export die report</button><button class="btn" onclick="showTab('production')">＋ Enter production</button></div></header>
@@ -554,20 +554,6 @@ button,input,select,textarea{max-width:100%;min-width:0}
 
 <!-- SETTINGS TAB -->
 <section id="tab-settings" class="hidden">
-<div class="panel admin-only" id="operatorAdminPanel">
-  <div class="panel-head"><h2>Operator account management</h2><span class="sub">Create individual name-and-password logins</span></div>
-  <div class="panel-body">
-    <form id="operatorCreateForm">
-      <div class="form-grid">
-        <div class="field"><label>Operator name / Login ID *</label><input id="newOperatorName" required maxlength="60" placeholder="e.g. Rajesh Naik"></div>
-        <div class="field"><label>Initial password *</label><input id="newOperatorPassword" type="password" required minlength="6" autocomplete="new-password" placeholder="Minimum 6 characters"></div>
-      </div>
-      <div class="form-actions"><button class="btn" type="submit" id="createOperatorBtn">Create operator account</button></div>
-    </form>
-    <div class="note">Each operator has a separate account. Login uses the operator name; Firebase uses a generated internal login address, so no real email account is needed.</div>
-    <div id="operatorAccountList" style="margin-top:14px"></div>
-  </div>
-</div>
 <div class="panel"><div class="panel-head"><h2>Alert settings</h2></div><div class="panel-body"><div class="form-grid">
 <div class="field"><label>Default warning threshold (%)</label><input id="sWarn" type="number" min="1" max="100" value="95"></div><div class="field"><label>Default critical threshold (%)</label><input id="sCrit" type="number" min="1" max="200" value="100"></div><div class="field"><label>Popup behaviour</label><select id="sPopup"><option value="once">Show once per page session per die</option><option value="always">Show whenever critical dies exist</option><option value="off">Dashboard banner only</option></select></div>
 <div class="field"><label>Daily cloud backup</label><select id="sAutoBackup"><option value="on">Enabled (first connection each day)</option><option value="off">Disabled</option></select><small class="sub" id="autoBackupStatusText">Cloud backup status will appear here</small></div>
@@ -594,8 +580,6 @@ const dbCloud = firebase.firestore();
 const auth = firebase.auth();
 let firestoreUnsubscribe = null;
 let authInitialized = false;
-let currentUserRole = null;
-let currentUserDisplayName = "";
 
 const LINES = ['L-1', 'L-2', 'L-3', 'L-4', 'L-5', 'L-6', 'L-7', 'L-8'];
 const STREAMS = ['S-1', 'S-2', 'S-3'];
@@ -813,28 +797,6 @@ function cloudActor(){
   if(!user) throw new Error('You must be signed in to save data.');
   return user.uid;
 }
-function isAdmin(){ return currentUserRole === 'admin'; }
-function isOperator(){ return currentUserRole === 'operator'; }
-function operatorLoginEmail(name){
-  const slug = String(name || '').trim().normalize('NFKD').replace(/[\u0300-\u036f]/g,'')
-    .toLowerCase().replace(/[^a-z0-9]+/g,'.').replace(/^\.+|\.+$/g,'');
-  if(!slug) throw new Error('Enter a valid operator name.');
-  return slug + '@operators.keci.local';
-}
-function applyRoleAccess(){
-  document.querySelectorAll('.tab').forEach(tab=>{
-    const allowed = isAdmin() || (isOperator() && tab.dataset.tab === 'machinerun');
-    tab.classList.toggle('hidden',!allowed);
-  });
-  document.querySelectorAll('.admin-only').forEach(el=>{
-    el.classList.toggle('hidden',!isAdmin());
-  });
-  const exportBtn = document.querySelector('button[onclick="exportData()"]');
-  const dieReportBtn = document.querySelector('button[onclick="openDieReportOptions()"]');
-  const prodBtn = document.querySelector('button[onclick*="production"]');
-  [exportBtn,dieReportBtn,prodBtn].forEach(el=>{if(el) el.classList.toggle('hidden',!isAdmin());});
-  if(isOperator()) showTab('machinerun');
-}
 function setAuthStatus(message, isError=true){
   const el=$('authStatus');
   if(el){ el.textContent=message || ''; el.style.color=isError ? '#b42318' : '#16834a'; }
@@ -843,109 +805,32 @@ async function signOutEmployee(){
   try{ await auth.signOut(); }
   catch(err){ alert('Unable to sign out: '+err.message); }
 }
-const PRIMARY_ADMIN_EMAIL = 'tukaram.halarnkar@kinecoexelindia.com';
-async function loadCurrentUserRole(user){
-  const roleRef = dbCloud.collection('userRoles').doc(user.uid);
-  let roleSnap = await roleRef.get();
-
-  // Secure first-login bootstrap: only the explicitly approved administrator
-  // email can receive the admin role automatically. Firestore rules must
-  // independently restrict this self-provisioning to the same email address.
-  const signedInEmail = String(user.email || '').trim().toLowerCase();
-  if(signedInEmail === PRIMARY_ADMIN_EMAIL){
-    const existing = roleSnap.exists ? (roleSnap.data() || {}) : {};
-    if(!roleSnap.exists || String(existing.role || '').toLowerCase() !== 'admin'){
-      await roleRef.set({
-        role:'admin',
-        displayName:'Tukaram Halarnkar',
-        loginId:PRIMARY_ADMIN_EMAIL,
-        updatedAt:firebase.firestore.FieldValue.serverTimestamp()
-      },{merge:true});
-      roleSnap = await roleRef.get();
-    }
-  }
-
-  if(!roleSnap.exists) throw new Error('No role is assigned to this account. Sign in with the approved administrator email or ask an administrator to create your operator account.');
-  const roleData = roleSnap.data() || {};
-  const role = String(roleData.role || '').toLowerCase();
-  if(!['admin','operator'].includes(role)) throw new Error('This account has an invalid role assignment.');
-  currentUserRole = role;
-  currentUserDisplayName = String(roleData.displayName || user.email || 'Signed in');
-  $('signedInUser').textContent = currentUserDisplayName + ' (' + role + ')';
-  applyRoleAccess();
+async function sendPasswordReset(){
+  const email=($('authEmail')?.value || '').trim();
+  if(!email){ setAuthStatus('Enter your employee email first.'); $('authEmail')?.focus(); return; }
+  try{
+    await auth.sendPasswordResetEmail(email);
+    setAuthStatus('Password reset email sent. Check your inbox.',false);
+  }catch(err){ setAuthStatus(err.message); }
 }
-async function handleAuthState(user){
+function handleAuthState(user){
   authInitialized=true;
   if(user){
-    try{
-      await loadCurrentUserRole(user);
-      document.body.classList.remove('auth-locked');
-      $('authGate').style.display='none';
-      setAuthStatus('');
-      if(!firestoreUnsubscribe) loadFirebaseData();
-      if(isAdmin()) loadOperatorAccounts();
-    }catch(err){
-      currentUserRole=null; currentUserDisplayName='';
-      document.body.classList.add('auth-locked');
-      $('authGate').style.display='flex';
-      $('signedInUser').textContent='';
-      setAuthStatus(err.message);
-    }
+    document.body.classList.remove('auth-locked');
+    $('authGate').style.display='none';
+    $('signedInUser').textContent=user.email || 'Signed in';
+    setAuthStatus('');
+    if(!firestoreUnsubscribe) loadFirebaseData();
   }else{
     if(firestoreUnsubscribe){ firestoreUnsubscribe(); firestoreUnsubscribe=null; }
     cloudSyncReady=false;
     lastSyncedDb=null;
-    currentUserRole=null; currentUserDisplayName='';
     document.body.classList.add('auth-locked');
     $('authGate').style.display='flex';
     $('signedInUser').textContent='';
     setAuthStatus('');
   }
 }
-async function loadOperatorAccounts(){
-  if(!isAdmin()) return;
-  const target=$('operatorAccountList');
-  if(!target) return;
-  try{
-    const snap=await dbCloud.collection('userRoles').where('role','==','operator').get();
-    if(snap.empty){ target.innerHTML='<div class="empty">No operator accounts created yet.</div>'; return; }
-    const rows=[];
-    snap.forEach(doc=>{
-      const d=doc.data()||{};
-      rows.push('<tr><td>'+esc(d.displayName || 'Unnamed')+'</td><td>'+esc(d.loginId || '')+'</td><td><span class="status normal">Operator</span></td></tr>');
-    });
-    target.innerHTML='<div class="table-wrap"><table><thead><tr><th>Operator name</th><th>Login ID</th><th>Role</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
-  }catch(err){ target.innerHTML='<div class="alert red">Unable to load operator accounts: '+esc(err.message)+'</div>'; }
-}
-$('operatorCreateForm')?.addEventListener('submit',async event=>{
-  event.preventDefault();
-  if(!isAdmin()){ alert('Administrator access required.'); return; }
-  const name=$('newOperatorName').value.trim();
-  const password=$('newOperatorPassword').value;
-  const button=$('createOperatorBtn');
-  if(!name || password.length<6){ alert('Enter an operator name and a password of at least 6 characters.'); return; }
-  button.disabled=true; button.textContent='Creating…';
-  let secondaryApp=null;
-  try{
-    const internalEmail=operatorLoginEmail(name);
-    secondaryApp=firebase.apps.find(a=>a.name==='operatorAccountCreator') || firebase.initializeApp(firebaseConfig,'operatorAccountCreator');
-    const secondaryAuth=secondaryApp.auth();
-    const credential=await secondaryAuth.createUserWithEmailAndPassword(internalEmail,password);
-    await dbCloud.collection('userRoles').doc(credential.user.uid).set({
-      role:'operator', displayName:name, loginId:name, internalLogin:internalEmail,
-      createdAt:firebase.firestore.FieldValue.serverTimestamp()
-    });
-    await secondaryAuth.signOut();
-    $('operatorCreateForm').reset();
-    alert('Operator account created. Login ID: '+name);
-    await loadOperatorAccounts();
-  }catch(err){
-    alert('Unable to create operator account: '+(err.code==='auth/email-already-in-use'?'An operator with the same normalized name/login already exists.':err.message));
-    try{ if(secondaryApp) await secondaryApp.auth().signOut(); }catch(_){}
-  }finally{
-    button.disabled=false; button.textContent='Create operator account';
-  }
-});
 function loadFirebaseData(){
   firestoreUnsubscribe = dbCloud.collection('monitorData').doc('mainState').onSnapshot(doc => {
     if(doc.exists){
@@ -1124,7 +1009,6 @@ function isDieRunningYesterday(dieId, revision){
 }
 
 function showTab(tab){
-  if(isOperator() && tab !== 'machinerun'){ tab='machinerun'; }
   document.querySelectorAll('[id^="tab-"]').forEach(x=>x.classList.add('hidden'));
   $('tab-'+tab).classList.remove('hidden');
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));
@@ -1149,7 +1033,6 @@ function showTab(tab){
 }
 
 function handleTabClick(tab){
-  if(isOperator()){ alert('This section is available to administrators only.'); return; }
   if(tab === 'settings' && !settingsUnlocked){
     $('modalHost').innerHTML = `
       <div class="modal-backdrop" role="dialog" aria-modal="true">
@@ -1171,7 +1054,6 @@ function handleTabClick(tab){
     return;
   }
   showTab(tab);
-  if(tab==='settings' && isAdmin()) loadOperatorAccounts();
 }
 
 function verifySettingsPassword(){
@@ -1308,7 +1190,7 @@ function renderLineMatrix(){
             <label style="font-size:12px;font-weight:700;color:#475569">Actual Speed (m/min):</label>
             <input type="number" step="0.01" min="0.01" value="${esc(st.speed)}" onchange="updateLineSpeed('${line}', this.value)" style="width:90px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-weight:700">
           </div>
-          <div class="admin-only" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <label style="font-size:12px;font-weight:700;color:#1d4ed8">Ideal Speed (m/min):</label>
             <input type="number" step="0.01" min="0.01" placeholder="Set standard" value="${esc(st.idealSpeed ?? '')}" onchange="updateLineIdealSpeed('${line}', this.value)" style="width:110px;padding:5px 8px;border:1px solid #93c5fd;border-radius:6px;font-weight:700">
           </div>
@@ -1391,7 +1273,6 @@ function updateLineSpeed(line, val){
 }
 
 function updateLineIdealSpeed(line, val){
-  if(!isAdmin()) return;
   ensureMachineStateShape();
   if(!LINES.includes(line)) return;
   const textVal = String(val ?? '').trim();
@@ -1636,7 +1517,6 @@ function handleLineToggleClick(line){
 }
 
 function editMachineRun(id){
-  if(!isAdmin()){ alert('Operators cannot edit saved downtime records.'); return; }
   const item = db.machineRunLogs.find(x => x.id === id);
   if(!item) return;
 
@@ -1811,7 +1691,6 @@ function saveEditedMachineRun(id){
 }
 
 function deleteMachineRun(id){
-  if(!isAdmin()){ alert('Operators cannot delete saved downtime records.'); return; }
   if(confirm('Delete this machine run / downtime log entry?')){
     const logId=String(id);
     db.machineRunLogs = db.machineRunLogs.filter(x => String(x.id) !== logId);
@@ -1896,7 +1775,8 @@ function renderMachineRunLog(){
               <td>${num(planned)} / <strong style="color:var(--green)">${num(runM)}</strong></td>
               <td>${esc(r.reason || '—')}</td>
               <td>
-                ${isAdmin() ? `<button class="btn secondary small" onclick="editMachineRun('${r.id}')">Edit</button><button class="btn secondary small" onclick="deleteMachineRun('${r.id}')">Delete</button>` : '<span class="sub">Read only</span>'}
+                <button class="btn secondary small" onclick="editMachineRun('${r.id}')">Edit</button>
+                <button class="btn secondary small" onclick="deleteMachineRun('${r.id}')">Delete</button>
               </td>
             </tr>
           `;
@@ -3713,27 +3593,27 @@ function clearAll(){
 }
 
 // Initialize only after Firebase Authentication confirms an authorized employee.
-document.querySelectorAll('.tab').forEach(tab=>{ if(tab.dataset.tab!=='machinerun') tab.classList.add('hidden'); });
 ensureMachineStateShape();
 $('authLoginForm').addEventListener('submit', async event=>{
   event.preventDefault();
-  const loginId=$('authLoginId').value.trim();
+  const email=$('authEmail').value.trim();
   const password=$('authPassword').value;
   const button=$('authSignInBtn');
-  button.disabled=true; button.textContent='Signing in…'; setAuthStatus('');
+  button.disabled=true;
+  button.textContent='Signing in…';
+  setAuthStatus('');
   try{
-    // Existing administrator email logins remain supported. Operator names are
-    // deterministically mapped to an internal Firebase Auth email alias.
-    const authEmail = loginId.includes('@') ? loginId : operatorLoginEmail(loginId);
-    await auth.signInWithEmailAndPassword(authEmail,password);
+    await auth.signInWithEmailAndPassword(email,password);
     $('authPassword').value='';
   }catch(err){
     setAuthStatus(err.code==='auth/invalid-credential' || err.code==='auth/wrong-password' || err.code==='auth/user-not-found'
-      ? 'Login ID or password is incorrect.' : err.message);
+      ? 'Email or password is incorrect.' : err.message);
   }finally{
-    button.disabled=false; button.textContent='Sign in';
+    button.disabled=false;
+    button.textContent='Sign in';
   }
 });
+$('authResetBtn').addEventListener('click',sendPasswordReset);
 auth.onAuthStateChanged(handleAuthState,err=>{
   console.error('Firebase Authentication error:',err);
   setAuthStatus('Authentication could not be initialized: '+err.message);
