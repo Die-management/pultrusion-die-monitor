@@ -411,7 +411,7 @@ body.operator-mode .tabs .tab:not([data-tab="machinerun"]){display:none!importan
     <div class="panel-head">
       <div>
         <h2>OEE Detailed Analysis (L-1 to L-8)</h2>
-        <span class="sub">Planned Run Time: 4,320 stream-mins/day (1,440 min × 3 streams/line) • Production day: 08:00 to 08:00</span>
+        <span class="sub">Baseline time: 4,320 stream-mins/day • Production day: 08:00 to 08:00</span>
       </div>
       <div class="filters">
         <select id="oeeViewModeFilter" onchange="renderOeeDashboard()" style="padding:7px 9px;border:1px solid #ccd5e3;border-radius:8px;font-weight:700;color:var(--blue)">
@@ -518,7 +518,7 @@ body.operator-mode .tabs .tab:not([data-tab="machinerun"]){display:none!importan
     <div class="panel-head">
       <div>
         <h2>Line &amp; Stream Live Status Matrix (L-1 to L-8)</h2>
-        <span class="sub">Planned Run Time: 4,320 stream-mins/day (1,440 min × 3 streams) • Set actual running speed and ideal standard speed (m/min per stream), then mark individual streams S-1, S-2, S-3 or entire lines Running / Stopped</span>
+        <span class="sub">Baseline time: 4,320 stream-mins/day • Set actual running speed and ideal standard speed (m/min per stream), then mark individual streams S-1, S-2, S-3 or entire lines Running / Stopped</span>
       </div>
       <div class="filters">
         <button class="btn secondary small" onclick="saveLineMatrixSnapshot()">💾 Save Current Status Snapshot</button>
@@ -567,7 +567,7 @@ body.operator-mode .tabs .tab:not([data-tab="machinerun"]){display:none!importan
 <div class="field"><label>Operator login ID *</label><input id="operatorLoginId" required placeholder="e.g. ramesh.patil" autocomplete="off"></div>
 <div class="field"><label>Password * (minimum 6 characters)</label><input id="operatorPassword" type="password" minlength="6" required placeholder="Set operator password"></div>
 </div><div class="form-actions"><button class="btn" type="submit" id="createOperatorBtn">Create operator login</button></div></form>
-<div id="operatorAdminStatus" class="note" role="status"></div></div></div><div class="panel"><div class="panel-head"><h2>Demo data</h2></div><div class="panel-body"><p>Load sample dies and production to explore the dashboard. This will replace current data.</p><button class="btn" onclick="loadDemo()">Load / reset to demo data</button> <button class="btn danger" onclick="clearAll()">Clear all saved data</button></div></div>
+<div id="operatorAdminStatus" class="note" role="status"></div><h3 style="margin:20px 0 8px">Operators added</h3><div id="operatorList" class="table-wrap"><div class="empty">Loading operator list…</div></div></div></div><div class="panel"><div class="panel-head"><h2>Demo data</h2></div><div class="panel-body"><p>Load sample dies and production to explore the dashboard. This will replace current data.</p><button class="btn" onclick="loadDemo()">Load / reset to demo data</button> <button class="btn danger" onclick="clearAll()">Clear all saved data</button></div></div>
 </section>
 
 <div class="footer">Prototype dashboard • Sample values are illustrative • Validate approved die-life limits with engineering / tool-room before production use.</div>
@@ -610,6 +610,7 @@ function createDefaultLineStates(){
       idealSpeed: null, // approved standard speed for this line, m/min
       streams: { 'S-1': 'Running', 'S-2': 'Running', 'S-3': 'Running' },
       streamStopTimes: { 'S-1': '', 'S-2': '', 'S-3': '' },
+      streamStopTypes: { 'S-1': 'unplanned', 'S-2': 'unplanned', 'S-3': 'unplanned' },
       stopDateTime: '',
       resumeDateTime: '',
       reason: ''
@@ -623,6 +624,7 @@ let db = {
   production:[],
   maintenance:[],
   machineRunLogs:[],
+  plannedShutdowns:[],
   actualSpeedHistory:{}, // keyed by OEE date | line | stream
   machineRunLogDeletions:[],
   lineStates: createDefaultLineStates(),
@@ -676,6 +678,7 @@ function toggleDieGrid(){
 
 function ensureMachineStateShape(){
   if(!Array.isArray(db.machineRunLogs)) db.machineRunLogs = [];
+  if(!Array.isArray(db.plannedShutdowns)) db.plannedShutdowns = [];
   if(!db.actualSpeedHistory || typeof db.actualSpeedHistory !== 'object') db.actualSpeedHistory = {};
   if(!Array.isArray(db.machineRunLogDeletions)) db.machineRunLogDeletions = [];
   enforceMachineRunLogDeletions(db);
@@ -688,6 +691,7 @@ function ensureMachineStateShape(){
         idealSpeed:null,
         streams:{'S-1':'Running','S-2':'Running','S-3':'Running'},
         streamStopTimes:{'S-1':'','S-2':'','S-3':''},
+        streamStopTypes:{'S-1':'unplanned','S-2':'unplanned','S-3':'unplanned'},
         stopDateTime:'',
         resumeDateTime:'',
         reason:''
@@ -695,9 +699,11 @@ function ensureMachineStateShape(){
     } else {
       if(!db.lineStates[line].streams) db.lineStates[line].streams = {'S-1':'Running','S-2':'Running','S-3':'Running'};
       if(!db.lineStates[line].streamStopTimes) db.lineStates[line].streamStopTimes = {'S-1':'','S-2':'','S-3':''};
+      if(!db.lineStates[line].streamStopTypes) db.lineStates[line].streamStopTypes = {'S-1':'unplanned','S-2':'unplanned','S-3':'unplanned'};
       STREAMS.forEach(s => {
         if(!db.lineStates[line].streams[s]) db.lineStates[line].streams[s] = 'Running';
         if(db.lineStates[line].streamStopTimes[s] == null) db.lineStates[line].streamStopTimes[s] = '';
+        if(!['planned','unplanned'].includes(String(db.lineStates[line].streamStopTypes[s]||'').toLowerCase())) db.lineStates[line].streamStopTypes[s] = 'unplanned';
       });
       if(db.lineStates[line].speed == null || Number(db.lineStates[line].speed) <= 0) db.lineStates[line].speed = 1.0;
       if(db.lineStates[line].idealSpeed === undefined) db.lineStates[line].idealSpeed = null;
@@ -842,10 +848,11 @@ async function loadCurrentUserRole(user){
   if(generation!==roleLoadGeneration) return;
   if(snap.exists){
     const data=snap.data()||{};
+    if(data.disabled===true) throw new Error('This operator account has been disabled. Contact the administrator.');
     currentUserRole=String(data.role||'admin').toLowerCase()==='operator'?'operator':'admin';
     currentUserDisplayName=data.displayName||user.displayName||user.email||'';
   }
-  if(generation===roleLoadGeneration) applyRoleLayout();
+  if(generation===roleLoadGeneration){ applyRoleLayout(); if(!isOperator()) renderOperatorList(); }
 }
 async function createOperatorLogin(event){
   event.preventDefault();
@@ -859,11 +866,11 @@ async function createOperatorLogin(event){
     const credential=await operatorAuth.createUserWithEmailAndPassword(email,password);
     created=credential.user; await created.updateProfile({displayName:name});
     await dbCloud.collection('userRoles').doc(created.uid).set({
-      uid:created.uid, role:'operator', displayName:name, loginId:loginId,
+      uid:created.uid, role:'operator', displayName:name, loginId:loginId, disabled:false,
       createdAt:firebase.firestore.FieldValue.serverTimestamp(), createdBy:auth.currentUser.uid
     });
     $('operatorCreateForm').reset();
-    status.textContent='Operator login created successfully. Login ID: '+loginId; status.style.color='#16834a';
+    status.textContent='Operator login created successfully. Login ID: '+loginId; status.style.color='#16834a'; renderOperatorList();
   }catch(err){
     if(created){ try{ await created.delete(); }catch(cleanErr){ console.error('Operator account cleanup failed:',cleanErr); } }
     status.textContent='Could not create operator: '+(err.code==='auth/email-already-in-use'?'Login ID already exists.':err.message);
@@ -873,6 +880,40 @@ async function createOperatorLogin(event){
     try{ await operatorAuth.signOut(); }catch(_){}
   }
 }
+async function renderOperatorList(){
+  const host=$('operatorList');
+  if(!host || isOperator()) return;
+  host.innerHTML='<div class="empty">Loading operators…</div>';
+  try{
+    const snap=await dbCloud.collection('userRoles').where('role','==','operator').get();
+    const operators=snap.docs.map(doc=>({id:doc.id,...doc.data()})).sort((a,b)=>String(a.displayName||'').localeCompare(String(b.displayName||'')));
+    if(!operators.length){host.innerHTML='<div class="empty">No operators have been added yet.</div>';return;}
+    host.innerHTML=`<table style="min-width:560px"><thead><tr><th>Operator name</th><th>Login ID</th><th>Status</th><th>Actions</th></tr></thead><tbody>${operators.map(op=>`<tr><td><strong>${esc(op.displayName||'—')}</strong></td><td>${esc(op.loginId||'—')}</td><td><span class="status ${op.disabled?'inactive':'normal'}">${op.disabled?'Disabled':'Active'}</span></td><td><button class="btn secondary small" onclick="editOperator('${op.id}')">Edit name</button> <button class="btn ${op.disabled?'secondary':'danger'} small" onclick="toggleOperator('${op.id}',${op.disabled?'false':'true'})">${op.disabled?'Enable':'Delete'}</button></td></tr>`).join('')}</tbody></table><p class="note">Delete disables operator access without erasing the account or history. Login IDs cannot be changed here; the existing Firebase sign-in email remains unchanged.</p>`;
+  }catch(err){host.innerHTML='<div class="empty">Could not load operators: '+esc(err.message)+'</div>';}
+}
+async function editOperator(uid){
+  if(isOperator()) return;
+  const ref=dbCloud.collection('userRoles').doc(uid);
+  try{
+    const snap=await ref.get(); if(!snap.exists) return alert('Operator record not found.');
+    const name=prompt('Edit operator name:',snap.data().displayName||'');
+    if(name===null) return;
+    if(!name.trim()) return alert('Operator name cannot be blank.');
+    await ref.update({displayName:name.trim(),updatedAt:firebase.firestore.FieldValue.serverTimestamp(),updatedBy:auth.currentUser.uid});
+    renderOperatorList();
+    const status=$('operatorAdminStatus'); if(status){status.textContent='Operator name updated.';status.style.color='#16834a';}
+  }catch(err){alert('Could not update operator: '+err.message);}
+}
+async function toggleOperator(uid,disable){
+  if(isOperator()) return;
+  if(!confirm((disable?'Delete':'Enable')+' this operator account? '+(disable?'The operator will no longer be able to sign in.':'The operator will regain access.'))) return;
+  try{
+    await dbCloud.collection('userRoles').doc(uid).update({disabled:disable,updatedAt:firebase.firestore.FieldValue.serverTimestamp(),updatedBy:auth.currentUser.uid});
+    renderOperatorList();
+    const status=$('operatorAdminStatus'); if(status){status.textContent='Operator access '+(disable?'disabled.':'enabled.');status.style.color='#16834a';}
+  }catch(err){alert('Could not update operator access: '+err.message);}
+}
+
 function setAuthStatus(message, isError=true){
   const el=$('authStatus');
   if(el){ el.textContent=message || ''; el.style.color=isError ? '#b42318' : '#16834a'; }
@@ -1186,6 +1227,7 @@ function renderAll(){
 }
 
 function renderAlerts(){
+  if(isOperator()){ $('alerts').innerHTML=''; $('modalHost').innerHTML=''; return; }
   let eligible = db.dies.filter(d => d.active !== 'Inactive' && status(d) !== 'Under Repair' && status(d) !== 'Under Maintenance');
   let critical = eligible.filter(d => status(d)==='Critical');
   let warning = eligible.filter(d => status(d)==='Warning');
@@ -1305,6 +1347,13 @@ function renderLineMatrix(){
                 <button class="btn small ${sRun ? 'secondary' : 'danger'}" style="width:100%;padding:5px 6px;font-size:11px" onclick="handleStreamToggleClick('${line}','${s}')">
                   ${isOperator() ? (sRun ? '⏹ Stop Stream' : '▶ Start Stream') : (sRun ? 'Running' : 'Stopped')}
                 </button>
+                <div class="field" style="margin-top:7px;text-align:left">
+                  <label style="font-size:10px">Downtime type</label>
+                  <select aria-label="${s} downtime type" onchange="updateStreamStopType('${line}','${s}',this.value)" style="width:100%;padding:5px 4px;font-size:11px;border:1px solid #cbd5e1;border-radius:6px;background:#fff">
+                    <option value="unplanned" ${(st.streamStopTypes?.[s]||'unplanned')==='unplanned'?'selected':''}>Unplanned</option>
+                    <option value="planned" ${(st.streamStopTypes?.[s]||'unplanned')==='planned'?'selected':''}>Planned</option>
+                  </select>
+                </div>
                 ${!sRun && stopTs ? `<div style="font-size:10px;color:#991b1b;margin-top:4px">${esc(stopTs.replace('T',' '))}</div>` : ''}
               </div>
             `;
@@ -1319,6 +1368,24 @@ function renderLineMatrix(){
       </div>
     `;
   }).join('');
+}
+
+function updateStreamStopType(line, stream, value){
+  if(!LINES.includes(line) || !STREAMS.includes(stream)) return;
+  ensureMachineStateShape();
+  const type = value === 'planned' ? 'planned' : 'unplanned';
+  db.lineStates[line].streamStopTypes[stream] = type;
+  // If the stream is already stopped, update its still-open downtime record too.
+  const openLog = db.machineRunLogs.find(r => r.line === line && !r.resumeDateTime &&
+    (r.stream === stream || String(r.stream || '').includes('All')));
+  if(openLog){
+    if(!openLog.streamStopTypes) openLog.streamStopTypes = {};
+    openLog.streamStopTypes[stream] = type;
+    const affected = String(openLog.stream || '').includes('All') ? STREAMS : [stream];
+    const types = affected.map(k => openLog.streamStopTypes[k] || 'unplanned');
+    openLog.stopType = types.every(t => t === 'planned') ? 'planned' : (types.every(t => t === 'unplanned') ? 'unplanned' : 'mixed');
+  }
+  save();
 }
 
 // Actual speed snapshots are immutable historical values keyed by operational
@@ -1492,6 +1559,8 @@ function confirmStopAction(line, targetStream){
       downtimeMins: 0,
       runMins: PLANNED_STREAM_MINS_PER_DAY,
       streams: { ...st.streams },
+      streamStopTypes: Object.fromEntries(streamsToStop.map(s => [s, st.streamStopTypes?.[s] || 'unplanned'])),
+      stopType: streamsToStop.length === 1 ? (st.streamStopTypes?.[streamsToStop[0]] || 'unplanned') : 'mixed',
       stopDateTime: stopDt,
       resumeDateTime: '',
       reason
@@ -1634,7 +1703,7 @@ function editMachineRun(id){
     <div class="modal-backdrop" role="dialog" aria-modal="true">
       <div class="modal" style="max-width:640px;">
         <h2 style="margin-bottom:6px">✏ Edit Machine Run / Downtime Log</h2>
-        <p style="font-size:13px;margin-bottom:14px">Edit Stop &amp; Start Date/Time to auto-calculate downtime in minutes. Planned run time is <strong>4,320 stream-mins/day (1,440 min × 3 streams)</strong>.</p>
+        <p style="font-size:13px;margin-bottom:14px">Edit Stop &amp; Start Date/Time to auto-calculate downtime in minutes. Baseline planned time is <strong>4,320 stream-mins/day with planned downtime excluded</strong>.</p>
         <div class="form-grid">
           <div class="field">
             <label>Log Date *</label>
@@ -1703,6 +1772,10 @@ function editMachineRun(id){
               <option value="Stopped" ${s3 === 'Stopped' ? 'selected' : ''}>Stopped</option>
             </select>
           </div>
+          ${['S-1','S-2','S-3'].map((streamKey,idx)=>{
+            const savedType=item.streamStopTypes?.[streamKey] || item.stopType || 'unplanned';
+            return `<div class="field"><label>${streamKey} downtime type</label><select id="editMrType${idx+1}"><option value="unplanned" ${savedType==='unplanned'?'selected':''}>Unplanned</option><option value="planned" ${savedType==='planned'?'selected':''}>Planned</option></select></div>`;
+          }).join('')}
         </div>
         <div class="modal-actions">
           <button class="btn secondary" onclick="$('modalHost').innerHTML=''">Cancel</button>
@@ -1751,6 +1824,7 @@ function saveEditedMachineRun(id){
     'S-3': $('editMrS3').value
   };
   const reason = $('editMrReason').value.trim();
+  const streamStopTypes = {'S-1':$('editMrType1').value,'S-2':$('editMrType2').value,'S-3':$('editMrType3').value};
 
   db.machineRunLogs = db.machineRunLogs.map(r => {
     if(r.id !== id) return r;
@@ -1766,6 +1840,8 @@ function saveEditedMachineRun(id){
       downtimeMins: streamDowntimeMins,
       runMins: Math.max(0, PLANNED_STREAM_MINS_PER_DAY - streamDowntimeMins),
       streams: streamsObj,
+      streamStopTypes,
+      stopType: isAllStreams ? 'mixed' : (streamStopTypes[stream] || 'unplanned'),
       stopDateTime: stopDt,
       resumeDateTime: resumeDt,
       reason
@@ -1840,6 +1916,7 @@ function renderMachineRunLog(){
           <th>Speed (m/min)</th>
           <th>Stop Date &amp; Time</th>
           <th>Start Date &amp; Time</th>
+          <th>Downtime Type</th>
           <th>Downtime (mins)</th>
           <th>Planned / Run (stream-mins)</th>
           <th>Reason / Notes</th>
@@ -1857,7 +1934,13 @@ function renderMachineRunLog(){
           const streamDtMins = r.stopDateTime
             ? calcDowntimeMinutes(r.stopDateTime, r.resumeDateTime, r.stream, computedRawMins)
             : Math.min(planned, isAllStreams ? (computedRawMins * STREAMS.length) : computedRawMins);
-          const runM = Math.max(0, planned - streamDtMins);
+          const targetStreams = isAllStreams ? STREAMS : [r.stream];
+          const typeLabel = targetStreams.map(k=>`${k}: ${String(r.streamStopTypes?.[k] || r.stopType || 'unplanned').toUpperCase()}`).join(' · ');
+          const rawPerStream = Math.max(0, computedRawMins);
+          const plannedDtMins = targetStreams.reduce((sum,k)=>sum+(String(r.streamStopTypes?.[k] || r.stopType || 'unplanned').toLowerCase()==='planned'?rawPerStream:0),0);
+          const unplannedDtMins = targetStreams.reduce((sum,k)=>sum+(String(r.streamStopTypes?.[k] || r.stopType || 'unplanned').toLowerCase()==='planned'?0:rawPerStream),0);
+          const plannedForRow = Math.max(0, planned - plannedDtMins);
+          const runM = Math.max(0, plannedForRow - unplannedDtMins);
 
           return `
             <tr>
@@ -1870,6 +1953,7 @@ function renderMachineRunLog(){
                 </span>
               </td>
               <td><strong>${num(r.speed ?? 1.0)}</strong></td>
+              <td>${esc(typeLabel)}</td>
               <td><strong style="color:var(--red)">${esc((r.stopDateTime || '—').replace('T', ' '))}</strong></td>
               <td><strong style="color:${r.resumeDateTime ? 'var(--green)' : 'var(--muted)'}">${esc(r.resumeDateTime ? r.resumeDateTime.replace('T', ' ') : 'Still Stopped…')}</strong></td>
               <td>
@@ -1877,7 +1961,7 @@ function renderMachineRunLog(){
                 ${isOngoingStop ? `<span class="sub"> (live)</span>` : ''}
                 ${isAllStreams && computedRawMins > 0 ? `<div class="sub">${num(streamDtMins)} stream-mins (3×)</div>` : ''}
               </td>
-              <td>${num(planned)} / <strong style="color:var(--green)">${num(runM)}</strong></td>
+              <td>${num(plannedForRow)} / <strong style="color:var(--green)">${num(runM)}</strong></td>
               <td>${esc(r.reason || '—')}</td>
               <td>
                 <button class="btn secondary small" onclick="editMachineRun('${r.id}')">Edit</button>
@@ -1976,7 +2060,7 @@ function importMachineRunFile(e){
 
       if(count > 0){
         save();
-        alert(`Imported ${count} machine run & downtime records (4,320 stream-mins/day planned time) and synced with OEE.`);
+        alert(`Imported ${count} machine run & downtime records (baseline 4,320 stream-mins/day with planned downtime excluded) and synced with OEE.`);
       } else {
         alert('No valid L-1 to L-8 rows found in uploaded file.');
       }
@@ -2008,7 +2092,7 @@ function exportMachineRunCSV(){
 }
 
 /* ============================================================================
-   OEE CALCULATION ENGINE (4320 STREAM-MINS/DAY = 1440 MIN × 3 STREAMS)
+   OEE CALCULATION ENGINE (baseline 4320 stream-mins/day with planned downtime excluded)
    ============================================================================ */
 // Production day runs from 08:00 on the selected date to 08:00 the following date.
 function getOeeProductionDayKey(dateTimeValue){
@@ -2051,115 +2135,96 @@ function splitDowntimeByOeeDay(stopDateTime, resumeDateTime){
   return result;
 }
 
+// Merge overlapping intervals so a stream's stop time is never counted twice.
+function mergeMinuteIntervals(intervals){
+  const sorted=(intervals||[]).filter(x=>Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.end>x.start).map(x=>({start:x.start,end:x.end})).sort((a,b)=>a.start-b.start);
+  const merged=[];
+  sorted.forEach(x=>{const last=merged[merged.length-1];if(last&&x.start<=last.end)last.end=Math.max(last.end,x.end);else merged.push({...x});});
+  return merged;
+}
+function intervalMinutes(intervals){return mergeMinuteIntervals(intervals).reduce((sum,x)=>sum+(x.end-x.start)/60000,0);}
+function intervalOverlapMinutes(a,b){
+  const aa=mergeMinuteIntervals(a),bb=mergeMinuteIntervals(b);let total=0,i=0,j=0;
+  while(i<aa.length&&j<bb.length){const lo=Math.max(aa[i].start,bb[j].start),hi=Math.min(aa[i].end,bb[j].end);if(hi>lo)total+=(hi-lo)/60000;if(aa[i].end<bb[j].end)i++;else j++;}
+  return total;
+}
+
 function computeLinePeriodOee(line, dateOrMonthFilter, isMonthly){
   ensureMachineStateShape();
-  const matchesPeriod = dStr => {
-    if(!dStr) return false;
-    if(!dateOrMonthFilter) return true;
-    return isMonthly ? dStr.startsWith(dateOrMonthFilter) : dStr === dateOrMonthFilter;
-  };
-
-  // Use the operational 08:00-to-08:00 date for timestamped downtime.
-  const lineLogs = db.machineRunLogs.filter(r => normalizeLineCode(r.line) === line);
-  const prodLogs = db.production.filter(p => normalizeLineCode(p.machine) === line && matchesPeriod(p.date));
-  const dayDowntimeMap = {};
-  const daySpeedMap = {};
-  const ensureDay = key => {
-    if(!key) return;
-    if(!Object.prototype.hasOwnProperty.call(dayDowntimeMap, key)){
-      dayDowntimeMap[key] = 0;
-      daySpeedMap[key] = {};
+  const matchesPeriod=dStr=>!dStr?false:(!dateOrMonthFilter || (isMonthly?dStr.startsWith(dateOrMonthFilter):dStr===dateOrMonthFilter));
+  const lineLogs=db.machineRunLogs.filter(r=>normalizeLineCode(r.line)===line);
+  const prodLogs=db.production.filter(p=>normalizeLineCode(p.machine)===line&&matchesPeriod(p.date));
+  const dayMap={};
+  const ensureDay=key=>{
+    if(!key||!matchesPeriod(key)) return null;
+    if(!dayMap[key]){
+      dayMap[key]={};
+      STREAMS.forEach(stream=>dayMap[key][stream]={plannedIntervals:[],unplannedIntervals:[],plannedLegacy:0,unplannedLegacy:0});
     }
+    return dayMap[key];
   };
 
-  lineLogs.forEach(r => {
-    const isAllStreams = (r.stream === 'ALL' || String(r.stream || '').includes('All'));
-    const streamMultiplier = isAllStreams ? STREAMS.length : 1;
-    const streamsForLog = isAllStreams ? STREAMS : (STREAMS.includes(r.stream) ? [r.stream] : STREAMS);
-    const legacySpeed = Number(r.speed);
-    const days = r.stopDateTime
-      ? splitDowntimeByOeeDay(r.stopDateTime, r.resumeDateTime)
-      : {[r.date || '']: 0};
-    Object.entries(days).forEach(([dayKey, rawMinutes]) => {
-      if(!matchesPeriod(dayKey)) return;
-      ensureDay(dayKey);
-      // Backfill only from a speed explicitly saved in this historical log.
-      if(Number.isFinite(legacySpeed) && legacySpeed > 0){
-        recordActualSpeedSnapshot(dayKey, line, streamsForLog, legacySpeed, false);
-      }
-      if(r.stopDateTime) dayDowntimeMap[dayKey] += rawMinutes * streamMultiplier;
-      else {
-        // Legacy/imported records without timestamps retain stored downtime.
-        const rawMins = Number(r.rawDowntimeMins ?? r.downtimeMins ?? 0);
-        const storedStreamMins = Number(r.downtimeMins);
-        dayDowntimeMap[dayKey] += Number.isFinite(storedStreamMins) && storedStreamMins > 0
-          ? storedStreamMins
-          : Math.max(0, rawMins * streamMultiplier);
+  lineLogs.forEach(r=>{
+    const isAll=(r.stream==='ALL'||String(r.stream||'').includes('All'));
+    const streams=isAll?STREAMS:(STREAMS.includes(r.stream)?[r.stream]:STREAMS);
+    const days=r.stopDateTime?splitDowntimeByOeeDay(r.stopDateTime,r.resumeDateTime):{[r.date||'']:0};
+    Object.keys(days).forEach(dayKey=>{
+      const day=ensureDay(dayKey);if(!day)return;
+      streams.forEach(stream=>{
+        const type=String(r.streamStopTypes?.[stream]||r.stopType||'unplanned').toLowerCase()==='planned'?'planned':'unplanned';
+        if(r.stopDateTime){
+          const startMs=new Date(r.stopDateTime).getTime();
+          const endMs=r.resumeDateTime?new Date(r.resumeDateTime).getTime():Date.now();
+          const dayStart=getOeeDayStart(dayKey),dayEnd=dayStart+24*60*60*1000;
+          const segStart=Math.max(startMs,dayStart),segEnd=Math.min(endMs,dayEnd);
+          if(Number.isFinite(segStart)&&Number.isFinite(segEnd)&&segEnd>segStart) day[stream][type+'Intervals'].push({start:segStart,end:segEnd});
+        }else{
+          let raw=Number(r.rawDowntimeMins??r.downtimeMins??0);
+          if(isAll && r.rawDowntimeMins==null) raw=raw/STREAMS.length;
+          if(Number.isFinite(raw)&&raw>0) day[stream][type+'Legacy']+=raw;
+        }
+      });
+      const speed=Number(r.speed);
+      if(Number.isFinite(speed)&&speed>0){
+        if(!db.actualSpeedHistory||typeof db.actualSpeedHistory!=='object')db.actualSpeedHistory={};
+        streams.forEach(stream=>{const key=actualSpeedHistoryKey(dayKey,line,stream);if(!Number.isFinite(Number(db.actualSpeedHistory[key]))||Number(db.actualSpeedHistory[key])<=0)db.actualSpeedHistory[key]=speed;});
       }
     });
   });
+  prodLogs.forEach(p=>ensureDay(p.date||''));
+  const activeDays=Object.keys(dayMap).filter(matchesPeriod);
 
-  // Production dates are included, but never inherit today's live speed.
-  prodLogs.forEach(p => ensureDay(p.date || ''));
+  let goodM=0,rejM=0;
+  prodLogs.forEach(p=>{const total=Math.max(0,Number(p.length||0));const rejected=Math.min(total,Math.max(0,Number(p.rejection||0)));goodM+=Math.max(0,total-rejected);rejM+=rejected;});
+  const idealRaw=db.lineStates[line]?.idealSpeed,idealSpeed=Number(idealRaw),missingIdealSpeed=!Number.isFinite(idealSpeed)||idealSpeed<=0;
+  const hasData=activeDays.length>0||(goodM+rejM)>0;
+  if(!hasData)return {hasData:false,line,plannedMins:0,runMins:0,downtimeMins:0,avgSpeed:null,idealSpeed:missingIdealSpeed?null:idealSpeed,missingIdealSpeed,idealCapacityM:0,goodM:0,rejM:0,availability:0,performance:null,quality:0,oee:null};
 
-  const activeDays = Object.keys(dayDowntimeMap).filter(matchesPeriod);
-  // Production entry 'length' is TOTAL/GROSS production before rejection.
-  // Rejection is entered separately, so deduct it to obtain good production.
-  // Keep totalOutput (goodM + rejM) equal to the entered production length.
-  let goodM = 0, rejM = 0;
-  prodLogs.forEach(p => {
-    const totalProductionM = Math.max(0, Number(p.length || 0));
-    const rejectedM = Math.min(totalProductionM, Math.max(0, Number(p.rejection || 0)));
-    goodM += Math.max(0, totalProductionM - rejectedM);
-    rejM += rejectedM;
+  let plannedMins=0,downtimeMins=0,actualSpeedSum=0;
+  activeDays.forEach(dayKey=>{
+    STREAMS.forEach(stream=>{
+      const item=dayMap[dayKey][stream];
+      const plannedIntervals=mergeMinuteIntervals(item.plannedIntervals);
+      const unplannedIntervals=mergeMinuteIntervals(item.unplannedIntervals);
+      const plannedIntervalMins=Math.min(PLANNED_MINS_PER_DAY,intervalMinutes(plannedIntervals));
+      const unplannedIntervalMins=Math.max(0,intervalMinutes(unplannedIntervals)-intervalOverlapMinutes(unplannedIntervals,plannedIntervals));
+      const plannedForStream=Math.min(PLANNED_MINS_PER_DAY,plannedIntervalMins+item.plannedLegacy);
+      const unplannedForStream=Math.min(Math.max(0,PLANNED_MINS_PER_DAY-plannedForStream),unplannedIntervalMins+item.unplannedLegacy);
+      plannedMins+=Math.max(0,PLANNED_MINS_PER_DAY-plannedForStream);
+      downtimeMins+=unplannedForStream;
+    });
+    const speeds=STREAMS.map(stream=>Number(db.actualSpeedHistory?.[actualSpeedHistoryKey(dayKey,line,stream)])).filter(v=>Number.isFinite(v)&&v>0);
+    if(speeds.length)actualSpeedSum+=speeds.reduce((a,b)=>a+b,0)/speeds.length;
   });
-
-  const idealSpeedRaw = db.lineStates[line]?.idealSpeed;
-  const idealSpeed = Number(idealSpeedRaw);
-  const missingIdealSpeed = !Number.isFinite(idealSpeed) || idealSpeed <= 0;
-  const hasData = activeDays.length > 0 || (goodM + rejM) > 0;
-  if(!hasData){
-    return {
-      hasData:false, line, plannedMins:0, runMins:0, downtimeMins:0,
-      avgSpeed:null, idealSpeed:missingIdealSpeed ? null : idealSpeed,
-      missingIdealSpeed, idealCapacityM:0, goodM:0, rejM:0,
-      availability:0, performance:null, quality:0, oee:null
-    };
-  }
-
-  let plannedMins = 0, downtimeMins = 0, actualSpeedSum = 0;
-  activeDays.forEach(dayKey => {
-    plannedMins += PLANNED_STREAM_MINS_PER_DAY;
-    downtimeMins += Math.min(PLANNED_STREAM_MINS_PER_DAY, Math.max(0, dayDowntimeMap[dayKey]));
-    const speeds = STREAMS.map(stream => Number(db.actualSpeedHistory[actualSpeedHistoryKey(dayKey, line, stream)]))
-      .filter(v => Number.isFinite(v) && v > 0);
-    if(speeds.length) actualSpeedSum += speeds.reduce((a,b)=>a+b,0) / speeds.length;
-  });
-
-  const runMins = Math.max(0, plannedMins - downtimeMins);
-  const daysWithSpeed = activeDays.filter(dayKey => STREAMS.some(stream => {
-    const v = Number(db.actualSpeedHistory[actualSpeedHistoryKey(dayKey, line, stream)]);
-    return Number.isFinite(v) && v > 0;
-  })).length;
-  const avgSpeed = daysWithSpeed ? actualSpeedSum / daysWithSpeed : null;
-  const availability = plannedMins > 0 ? Math.min(1, runMins / plannedMins) : 0;
-  const totalOutput = goodM + rejM;
-  const quality = totalOutput > 0 ? Math.min(1, goodM / totalOutput) : 1;
-  // Speed is recorded as actual running speed. Theoretical capacity must use
-  // the separately configured ideal speed for this machine line.
-  const idealCapacityM = missingIdealSpeed ? 0 : runMins * idealSpeed;
-  const performance = !missingIdealSpeed && idealCapacityM > 0 && totalOutput > 0
-    ? totalOutput / idealCapacityM
-    : (missingIdealSpeed ? null : 0);
-  const oee = missingIdealSpeed ? null : availability * performance * quality;
-
-  return {
-    hasData:true, line, plannedMins, runMins, downtimeMins, avgSpeed,
-    idealSpeed:missingIdealSpeed ? null : idealSpeed, missingIdealSpeed, idealCapacityM,
-    goodM, rejM, availability:availability * 100,
-    performance:performance === null ? null : performance * 100,
-    quality:quality * 100, oee:oee === null ? null : oee * 100
-  };
+  const runMins=Math.max(0,plannedMins-downtimeMins);
+  const daysWithSpeed=activeDays.filter(dayKey=>STREAMS.some(stream=>{const v=Number(db.actualSpeedHistory?.[actualSpeedHistoryKey(dayKey,line,stream)]);return Number.isFinite(v)&&v>0;})).length;
+  const avgSpeed=daysWithSpeed?actualSpeedSum/daysWithSpeed:null;
+  const availability=plannedMins>0?Math.min(1,runMins/plannedMins):0;
+  const totalOutput=goodM+rejM,quality=totalOutput>0?Math.min(1,goodM/totalOutput):1;
+  const idealCapacityM=missingIdealSpeed?0:runMins*idealSpeed;
+  const performance=!missingIdealSpeed&&idealCapacityM>0&&totalOutput>0?totalOutput/idealCapacityM:(missingIdealSpeed?null:0);
+  const oee=missingIdealSpeed?null:availability*performance*quality;
+  return {hasData:true,line,plannedMins,runMins,downtimeMins,avgSpeed,idealSpeed:missingIdealSpeed?null:idealSpeed,missingIdealSpeed,idealCapacityM,goodM,rejM,availability:availability*100,performance:performance===null?null:performance*100,quality:quality*100,oee:oee===null?null:oee*100};
 }
 
 function oeeBadge(val, hasData, missingIdealSpeed=false){
@@ -2361,7 +2426,7 @@ function renderOeeDashboard(){
           <tr>
             <th>Month</th>
             <th>Active Lines</th>
-            <th>Planned (4320/day)</th>
+            <th>Scheduled production time (stream-mins)</th>
             <th>Run / DT (stream-mins)</th>
             <th>Good / Rej (m)</th>
             <th>Availability</th>
@@ -2394,7 +2459,7 @@ function renderOeeDashboard(){
             <td><strong>${esc(line)}</strong></td>
             <td>${num(st.avgSpeed)} m/min</td>
             <td>${st.missingIdealSpeed ? 'Not set' : num(st.idealSpeed)+' m/min'}</td>
-            <td>4,320</td>
+            <td>${num(st.plannedMins)}</td>
             <td>${num(st.runMins)} / <span style="color:var(--red)">${num(st.downtimeMins)}</span></td>
             <td>${num(st.goodM)}m / ${num(st.rejM)}m</td>
             <td>${num(st.availability)}%</td>
@@ -2413,7 +2478,7 @@ function renderOeeDashboard(){
             <th>Machine Line</th>
             <th>Actual Speed</th>
             <th>Ideal Speed</th>
-            <th>Planned (stream-mins)</th>
+            <th>Scheduled production time (stream-mins)</th>
             <th>Run / DT (stream-mins)</th>
             <th>Good / Rej (m)</th>
             <th>Avail %</th>
@@ -2467,7 +2532,7 @@ function renderOeeDashboard(){
             <th>Machine Line</th>
             <th>Actual Speed</th>
             <th>Ideal Speed</th>
-            <th>Planned (4320/day)</th>
+            <th>Scheduled production time (stream-mins)</th>
             <th>Run / DT (stream-mins)</th>
             <th>Good / Rej (m)</th>
             <th>Avail %</th>
@@ -3692,7 +3757,7 @@ function loadDemo(){
 
 function clearAll(){
   if(confirm('Are you sure you want to clear all data?')){
-    db = {dies:[], production:[], maintenance:[], machineRunLogs:[], lineStates:createDefaultLineStates(), settings:{warn:95, crit:100, popup:'once', autoBackup5pm:'on'}};
+    db = {dies:[], production:[], maintenance:[], machineRunLogs:[], plannedShutdowns:[], lineStates:createDefaultLineStates(), settings:{warn:95, crit:100, popup:'once', autoBackup5pm:'on'}};
     save();
     alert('All data cleared.');
   }
