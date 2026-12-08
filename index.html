@@ -65,6 +65,10 @@ h1{font-size:23px;margin:0}header p{margin:4px 0 0;color:#d5dfed}.wrap{max-width
 .stream-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .stream-box{border:1px solid #cbd5e1;border-radius:8px;padding:8px;background:#fff;text-align:center}
 .stream-box.s-stopped{border-color:#fca5a5;background:#fef2f2}
+.stream-box .btn.stream-running-action{background:linear-gradient(180deg,#22c55e 0%,#15803d 100%);color:#fff;border:1px solid #166534;box-shadow:0 2px 0 #14532d;text-shadow:0 1px 1px rgba(0,0,0,.2)}
+.stream-box .btn.stream-running-action:hover{background:linear-gradient(180deg,#16a34a 0%,#166534 100%)}
+.stream-box .btn.stream-stopped-action{background:linear-gradient(180deg,#ef4444 0%,#b91c1c 100%);color:#fff;border:1px solid #991b1b;box-shadow:0 2px 0 #7f1d1d;text-shadow:0 1px 1px rgba(0,0,0,.2)}
+.stream-box .btn.stream-stopped-action:hover{background:linear-gradient(180deg,#dc2626 0%,#991b1b 100%)}
 .stream-label{font-size:11px;font-weight:800;color:#475569;margin-bottom:4px;display:flex;align-items:center;justify-content:center;gap:6px}
 .stream-status-dot{display:inline-block;width:9px;height:9px;min-width:9px;border-radius:50%;vertical-align:middle}
 .stream-status-dot.running{background:#16a34a;box-shadow:0 0 0 0 rgba(22,163,74,.55);animation:streamGreenPulse 1.15s infinite}
@@ -1344,16 +1348,9 @@ function renderLineMatrix(){
             return `
               <div class="stream-box ${sRun ? 's-running' : 's-stopped'}">
                 <div class="stream-label"><span class="stream-status-dot ${sRun ? 'running' : 'stopped'}" aria-label="${sRun ? 'Running' : 'Stopped'}"></span>${s} · ${sRun ? 'Running' : 'Stopped'}</div>
-                <button class="btn small ${sRun ? 'secondary' : 'danger'}" style="width:100%;padding:5px 6px;font-size:11px" onclick="handleStreamToggleClick('${line}','${s}')">
+                <button class="btn small ${sRun ? 'stream-running-action' : 'stream-stopped-action'}" style="width:100%;padding:5px 6px;font-size:11px" onclick="handleStreamToggleClick('${line}','${s}')">
                   ${isOperator() ? (sRun ? '⏹ Stop Stream' : '▶ Start Stream') : (sRun ? 'Running' : 'Stopped')}
                 </button>
-                <div class="field" style="margin-top:7px;text-align:left">
-                  <label style="font-size:10px">Downtime type</label>
-                  <select aria-label="${s} downtime type" onchange="updateStreamStopType('${line}','${s}',this.value)" style="width:100%;padding:5px 4px;font-size:11px;border:1px solid #cbd5e1;border-radius:6px;background:#fff">
-                    <option value="unplanned" ${(st.streamStopTypes?.[s]||'unplanned')==='unplanned'?'selected':''}>Unplanned</option>
-                    <option value="planned" ${(st.streamStopTypes?.[s]||'unplanned')==='planned'?'selected':''}>Planned</option>
-                  </select>
-                </div>
                 ${!sRun && stopTs ? `<div style="font-size:10px;color:#991b1b;margin-top:4px">${esc(stopTs.replace('T',' '))}</div>` : ''}
               </div>
             `;
@@ -1477,6 +1474,14 @@ function openStopConfirmModal(line, targetStream){
           <input type="datetime-local" id="stopConfirmDateTime" value="${esc(dtNow)}" required>
         </div>
         <div class="field" style="margin-bottom:12px">
+          <label>Downtime Type *</label>
+          <select id="stopConfirmType" style="width:100%;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff">
+            <option value="unplanned" selected>Unplanned</option>
+            <option value="planned">Planned</option>
+          </select>
+          <small style="display:block;color:#64748b;margin-top:4px">Planned shutdown time will be excluded from OEE calculation.</small>
+        </div>
+        <div class="field" style="margin-bottom:12px">
           <label>Reason for Stoppage *</label>
           <textarea id="stopConfirmReason" rows="3" placeholder="Enter stoppage reason (e.g., die change, puller jam, resin refill, breakage)..." autofocus></textarea>
         </div>
@@ -1518,6 +1523,7 @@ function confirmStopAction(line, targetStream){
   ensureMachineStateShape();
   const stopDt = $('stopConfirmDateTime')?.value || nowLocalInput();
   const reason = ($('stopConfirmReason')?.value || '').trim();
+  const stopType = $('stopConfirmType')?.value === 'planned' ? 'planned' : 'unplanned';
   if(!reason){
     alert('Please enter a reason for stopping.');
     if($('stopConfirmReason')) $('stopConfirmReason').focus();
@@ -1531,6 +1537,8 @@ function confirmStopAction(line, targetStream){
   streamsToStop.forEach(s => {
     st.streams[s] = 'Stopped';
     st.streamStopTimes[s] = stopDt;
+    // Downtime type is selected only when the operator confirms this stop.
+    st.streamStopTypes[s] = stopType;
   });
 
   const anyRunning = STREAMS.some(s => st.streams[s] === 'Running');
@@ -1559,12 +1567,16 @@ function confirmStopAction(line, targetStream){
       downtimeMins: 0,
       runMins: PLANNED_STREAM_MINS_PER_DAY,
       streams: { ...st.streams },
-      streamStopTypes: Object.fromEntries(streamsToStop.map(s => [s, st.streamStopTypes?.[s] || 'unplanned'])),
-      stopType: streamsToStop.length === 1 ? (st.streamStopTypes?.[streamsToStop[0]] || 'unplanned') : 'mixed',
+      streamStopTypes: Object.fromEntries(streamsToStop.map(s => [s, stopType])),
+      stopType,
       stopDateTime: stopDt,
       resumeDateTime: '',
       reason
     });
+  } else {
+    if(!existingOpen.streamStopTypes) existingOpen.streamStopTypes = {};
+    streamsToStop.forEach(s => { existingOpen.streamStopTypes[s] = stopType; });
+    existingOpen.stopType = stopType;
   }
   // Capture the speed for the affected stream(s) on the stop's operational day.
   recordActualSpeedSnapshot(getOeeProductionDayKey(stopDt), line, streamsToStop, st.speed, false);
