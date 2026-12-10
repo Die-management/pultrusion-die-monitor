@@ -1806,7 +1806,7 @@ function recalcModalDowntime(){
   }
 }
 
-function saveEditedMachineRun(id){
+async function saveEditedMachineRun(id){
   ensureMachineStateShape();
   const dateVal = $('editMrDate').value || today();
   const line = normalizeLineCode($('editMrLine').value) || 'L-1';
@@ -1863,52 +1863,60 @@ function saveEditedMachineRun(id){
     editedDays.forEach(dayKey => recordActualSpeedSnapshot(dayKey, line, editedStreams, speed, true));
   }
 
-  // Sync each affected live stream independently. A line can have separate
-  // S-1/S-2/S-3 stop logs, so checking only the newest log for the whole line
-  // incorrectly prevents an older-but-still-current stream log from updating.
+  // Rebuild the live stream boxes from the latest applicable log per stream.
+  // The matrix reads lineStates, so updating only the history row is not enough.
   const editedLogForState = db.machineRunLogs.find(r => String(r.id) === String(id));
-  if(editedLogForState && db.lineStates[line]){
-    const liveState = db.lineStates[line];
-    if(!liveState.streamStopTimes) {
-      liveState.streamStopTimes = {'S-1':'','S-2':'','S-3':''};
-    }
-    if(!liveState.streams) liveState.streams = {'S-1':'Running','S-2':'Running','S-3':'Running'};
+  if(editedLogForState){
+    const lineKey = normalizeLineCode(line);
+    const liveState = db.lineStates[lineKey];
+    if(liveState){
+      if(!liveState.streamStopTimes) liveState.streamStopTimes = {'S-1':'','S-2':'','S-3':''};
+      if(!liveState.streams) liveState.streams = {'S-1':'Running','S-2':'Running','S-3':'Running'};
 
-    const affectedStreams = isAllStreams ? STREAMS : [stream];
-    let updatedAnyStream = false;
+      const appliesTo = (log, streamKey) => {
+        const target = String(log.stream || '').trim().toLowerCase();
+        return target === streamKey.toLowerCase() || target === 'all' || target.includes('all');
+      };
+      const logTime = log => {
+        const value = Date.parse(log.stopDateTime || '');
+        return Number.isFinite(value) ? value : 0;
+      };
 
-    affectedStreams.forEach(streamKey => {
-      if(!STREAMS.includes(streamKey)) return;
+      STREAMS.forEach(streamKey => {
+        const candidates = db.machineRunLogs
+          .filter(log => normalizeLineCode(log.line) === lineKey && appliesTo(log, streamKey))
+          .sort((a,b) => logTime(b) - logTime(a));
+        const latest = candidates[0];
+        if(!latest) return;
 
-      // Logs are inserted newest-first. Find the latest log that applies to
-      // this stream (an individual-stream log or an all-streams log).
-      const latestForStream = db.machineRunLogs.find(r =>
-        r.line === line &&
-        (r.stream === streamKey || r.stream === 'ALL' ||
-         String(r.stream || '').toLowerCase().includes('all'))
-      );
-
-      if(latestForStream && String(latestForStream.id) === String(id)){
-        liveState.streams[streamKey] = streamsObj[streamKey];
+        const streamStatus = latest.streams?.[streamKey] ||
+          (latest.status === 'Stopped' ? 'Stopped' : 'Running');
+        liveState.streams[streamKey] = streamStatus;
         liveState.streamStopTimes[streamKey] =
-          streamsObj[streamKey] === 'Stopped' ? stopDt : '';
-        updatedAnyStream = true;
-      }
-    });
+          streamStatus === 'Stopped' ? (latest.stopDateTime || '') : '';
+      });
 
-    if(updatedAnyStream){
-      liveState.speed = speed;
-      const anyRun = STREAMS.some(s => liveState.streams[s] === 'Running');
-      liveState.status = anyRun ? 'Running' : 'Stopped';
-      liveState.stopDateTime = stopDt;
-      liveState.resumeDateTime = resumeDt;
-      liveState.reason = reason;
+      const activeCount = STREAMS.filter(k => liveState.streams[k] === 'Running').length;
+      liveState.status = activeCount > 0 ? 'Running' : 'Stopped';
+
+      // Keep the line-level reason and timestamps aligned with the most recent
+      // record while preserving the individual stream timestamps above.
+      const latestLineLog = db.machineRunLogs
+        .filter(log => normalizeLineCode(log.line) === lineKey)
+        .sort((a,b) => logTime(b) - logTime(a))[0];
+      if(latestLineLog){
+        liveState.speed = Number(latestLineLog.speed || liveState.speed || 1);
+        liveState.stopDateTime = latestLineLog.stopDateTime || '';
+        liveState.resumeDateTime = latestLineLog.resumeDateTime || '';
+        liveState.reason = latestLineLog.reason || '';
+      }
     }
   }
 
   $('modalHost').innerHTML = '';
   renderLineMatrix();
-  save();
+  await save();
+  renderLineMatrix();
 }
 
 function deleteMachineRun(id){
